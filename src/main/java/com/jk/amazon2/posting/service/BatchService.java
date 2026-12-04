@@ -2,6 +2,7 @@ package com.jk.amazon2.posting.service;
 
 import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.member.repository.MemberRepository;
+import com.jk.amazon2.posting.config.BatchProperties;
 import com.jk.amazon2.posting.entity.BatchExecution;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
@@ -20,12 +22,14 @@ import java.util.concurrent.*;
 public class BatchService {
 
     private static final int QUEUE_CAPACITY = 1000;
+    private static final Duration WORKER_STOP_TIMEOUT = Duration.ofSeconds(30);
 
     private final BatchExecutionRepository batchExecutionRepository;
     private final MemberRepository memberRepository;
     private final NaverBlogScraper scraper;
     private final RateLimiter rateLimiter;
     private final BatchTaskProcessor batchTaskProcessor;
+    private final BatchProperties batchProperties;
 
     // @Transactional 제거 - async 스레드와 트랜잭션 경계를 분리
     public Long executeBatch(LocalDate startDate, LocalDate endDate, String batchType) {
@@ -42,7 +46,7 @@ public class BatchService {
             prepareQueue(queue, members, startDate, endDate);
 
             Future<?> future = executor.submit(() -> processQueue(queue, execution));
-            future.get(); // 스레드 완전 종료 보장
+            future.get(batchProperties.maxDuration().toMillis(), TimeUnit.MILLISECONDS);
 
             completeExecution(execution);
 
@@ -57,8 +61,15 @@ public class BatchService {
         } catch (ExecutionException e) {
             failExecution(execution);
             log.error("[BATCH] Batch failed", e.getCause());
+        } catch (TimeoutException e) {
+            executor.shutdownNow();
+            awaitWorkerStop(executor);
+            failExecution(execution);
+            log.error("[BATCH] Batch exceeded max duration - maxDuration={}, total={}, success={}, retry={}, failed={}",
+                    batchProperties.maxDuration(), execution.getTotalCount(), execution.getSuccessCount(),
+                    execution.getRetryCount(), execution.getFailedCount());
         } finally {
-            executor.shutdown();
+            executor.shutdownNow();
         }
 
         return execution.getId();
@@ -98,18 +109,19 @@ public class BatchService {
         }
     }
 
+    private void awaitWorkerStop(ExecutorService executor) {
+        try {
+            if (!executor.awaitTermination(WORKER_STOP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
+                log.warn("[BATCH] Worker did not stop within {}", WORKER_STOP_TIMEOUT);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void processQueue(BlockingQueue<PostingTask> queue, BatchExecution execution) {
         PostingTask task;
-        while ((task = queue.poll()) != null || !queue.isEmpty()) {
-            if (task == null) {
-                try {
-                    Thread.sleep(100);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-                continue;
-            }
+        while (!Thread.currentThread().isInterrupted() && (task = queue.poll()) != null) {
             rateLimiter.acquire();
             batchTaskProcessor.processTask(task, queue, execution);
         }
