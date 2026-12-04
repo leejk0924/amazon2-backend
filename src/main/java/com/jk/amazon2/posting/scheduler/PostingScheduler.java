@@ -1,6 +1,7 @@
 package com.jk.amazon2.posting.scheduler;
 
 import com.jk.amazon2.posting.entity.BatchExecution;
+import com.jk.amazon2.posting.exception.BatchAlreadyRunningException;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.posting.service.BatchService;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,8 @@ public class PostingScheduler {
             } else {
                 log.error("[SCHEDULER] Weekly batch did not complete - executionId={}, status={}", executionId, status);
             }
+        } catch (BatchAlreadyRunningException e) {
+            log.warn("[SCHEDULER] Weekly batch skipped - another batch is already running");
         } catch (Exception e) {
             log.error("[SCHEDULER] Weekly batch failed", e);
         }
