@@ -397,6 +397,8 @@ class BatchServiceTest {
         Thread firstCaller = startWeeklyBatch(service);
         try {
             firstCaller.join(CALLER_JOIN_TIMEOUT);
+            assertThat(firstCaller.isAlive()).isFalse();
+            assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
 
             // when
             Throwable thrown = catchThrowable(() -> service.executeBatch(WEEK_START, WEEK_END, "TEST"));
