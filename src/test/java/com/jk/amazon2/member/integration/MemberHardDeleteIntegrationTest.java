@@ -25,8 +25,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.mysql.MySQLContainer;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
@@ -72,6 +78,8 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
     private MemberRepository memberRepository;
     @Autowired
     private TransactionTemplate transactionTemplate;
+    @Autowired
+    private MySQLContainer mySQLContainer;
 
     @BeforeEach
     void setUp() {
@@ -136,7 +144,7 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
             memberService.restore("hard_delete_target");
             memberRepository.flush();
             CompletableFuture<Void> pending = CompletableFuture.runAsync(() -> memberService.hardDelete("hard_delete_target"));
-            await().atMost(Duration.ofSeconds(10)).until(() -> countStatementsBlockedOnOtherConnections() > 0);
+            await().atMost(Duration.ofSeconds(10)).until(() -> countRowLockWaitsOnMember() > 0);
             return pending;
         });
 
@@ -150,6 +158,34 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
         assertThat(jdbcTemplate.queryForObject("SELECT deleted FROM member WHERE id = ?", Boolean.class, targetId)).isFalse();
         MEMBER_OWNED_TABLES.forEach(table ->
                 assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 유지", table).isEqualTo(1));
+    }
+
+    @DisplayName("[통합] PATCH /members/{nickname}/restore - 영구 삭제가 회원 행을 잠근 동안 들어온 복구는 영구 삭제 커밋 후 MEMBER_NOT_FOUND로 끝난다 [404 Not Found]")
+    @Test
+    void restore_whileHardDeleteHoldsLock_respondsNotFoundAfterHardDeleteCommitted() {
+        // given
+        Long targetId = insertMemberWithOwnedData("hard_delete_target", true);
+
+        // when
+        CompletableFuture<MockMvcResponse> restore = transactionTemplate.execute(status -> {
+            memberService.hardDelete("hard_delete_target");
+            CompletableFuture<MockMvcResponse> pending = CompletableFuture.supplyAsync(() -> RestAssuredMockMvc
+                    .given()
+                    .when()
+                    .patch("/members/{nickname}/restore", "hard_delete_target"));
+            await().atMost(Duration.ofSeconds(10)).until(() -> countRowLockWaitsOnMember() > 0);
+            return pending;
+        });
+
+        // then
+        assertThat(restore).succeedsWithin(Duration.ofSeconds(10))
+                .satisfies(response -> {
+                    assertThat(response.statusCode()).isEqualTo(HttpStatus.NOT_FOUND.value());
+                    assertThat(response.jsonPath().getString("code")).isEqualTo(MemberErrorCode.MEMBER_NOT_FOUND.name());
+                });
+        assertThat(countMember(targetId)).isZero();
+        MEMBER_OWNED_TABLES.forEach(table ->
+                assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 삭제", table).isZero());
     }
 
     private Long insertMemberWithOwnedData(String nickname, boolean deleted) {
@@ -171,10 +207,16 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
         return memberId;
     }
 
-    private Integer countStatementsBlockedOnOtherConnections() {
-        return jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND COMMAND = 'Query' AND TIME >= 1",
-                Integer.class);
+    private int countRowLockWaitsOnMember() throws SQLException {
+        try (Connection root = DriverManager.getConnection(mySQLContainer.getJdbcUrl(), "root", mySQLContainer.getPassword());
+             PreparedStatement statement = root.prepareStatement(
+                     "SELECT count(*) FROM performance_schema.data_locks WHERE OBJECT_SCHEMA = ? AND OBJECT_NAME = 'member' AND LOCK_TYPE = 'RECORD' AND LOCK_STATUS = 'WAITING'")) {
+            statement.setString(1, mySQLContainer.getDatabaseName());
+            try (ResultSet resultSet = statement.executeQuery()) {
+                resultSet.next();
+                return resultSet.getInt(1);
+            }
+        }
     }
 
     private Integer countMember(Long memberId) {
