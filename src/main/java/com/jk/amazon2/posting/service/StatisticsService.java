@@ -11,6 +11,7 @@ import com.jk.amazon2.posting.repository.PostingRepository;
 import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.member.repository.MemberRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -121,6 +122,10 @@ public class StatisticsService {
             activeMemberCount,
             average
         );
+    }
+
+    @CacheEvict(cacheNames = WEEKLY_STATISTICS_CACHE, key = "#weekStartDate.toString()")
+    public void evictWeeklyStatistics(LocalDate weekStartDate) {
     }
 
     @Transactional(readOnly = true)

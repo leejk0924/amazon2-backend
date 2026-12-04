@@ -11,6 +11,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -33,7 +34,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.withSettings;
 
@@ -58,6 +61,9 @@ class BatchServiceTest {
 
     private final RateLimiter rateLimiter = new RateLimiter(0);
 
+    @Mock
+    private StatisticsService statisticsService;
+
     private BatchService batchService;
 
     private final AtomicReference<BatchExecution> lastSaved = new AtomicReference<>();
@@ -81,7 +87,8 @@ class BatchServiceTest {
             scraper,
             limiter,
             batchTaskProcessor,
-            new BatchProperties(maxDuration)
+            new BatchProperties(maxDuration),
+            statisticsService
         );
     }
 
@@ -101,6 +108,57 @@ class BatchServiceTest {
 
         // then
         assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("배치가 COMPLETED로 끝나면 시작일이 속한 주의 캐시를 지운 뒤 다시 조회해 채운다")
+    void executeBatch_warmsWeeklyStatisticsOfStartDateWeekWhenCompleted() {
+        // given
+        LocalDate tuesday = LocalDate.of(2026, 6, 9);
+
+        // when
+        batchService.executeBatch(tuesday, tuesday, "TEST");
+
+        // then
+        InOrder inOrder = inOrder(statisticsService);
+        inOrder.verify(statisticsService).evictWeeklyStatistics(WEEK_START);
+        inOrder.verify(statisticsService).getWeeklyStatistics(WEEK_START);
+    }
+
+    @Test
+    @DisplayName("캐시 워밍이 실패해도 배치는 COMPLETED로 끝나고 예외를 던지지 않는다")
+    void executeBatch_completesEvenWhenWarmingFails() {
+        // given
+        given(statisticsService.getWeeklyStatistics(any())).willThrow(new IllegalStateException("캐시 워밍 실패"));
+        LocalDate date = LocalDate.of(2026, 6, 9);
+
+        // when
+        Throwable thrown = catchThrowable(() -> batchService.executeBatch(date, date, "TEST"));
+
+        // then
+        assertThat(thrown).isNull();
+        assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("배치가 FAILED로 끝나면 주간 통계 캐시를 건드리지 않는다")
+    void executeBatch_doesNotWarmWhenFailed() {
+        // given
+        willAnswer(invocation -> {
+            BatchService.PostingTask task = invocation.getArgument(0);
+            BlockingQueue<BatchService.PostingTask> queue = invocation.getArgument(1);
+            queue.offer(task);
+            return null;
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
+        LocalDate date = LocalDate.of(2026, 6, 9);
+
+        // when
+        batchService.executeBatch(date, date, "TEST");
+
+        // then
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
+        then(statisticsService).shouldHaveNoInteractions();
     }
 
     @Test
