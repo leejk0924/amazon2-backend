@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,6 +32,7 @@ public class BatchService {
     private final RateLimiter rateLimiter;
     private final BatchTaskProcessor batchTaskProcessor;
     private final BatchProperties batchProperties;
+    private final WeeklyPostingSummaryService weeklyPostingSummaryService;
     private final AtomicBoolean running = new AtomicBoolean();
 
     // @Transactional 제거 - async 스레드와 트랜잭션 경계를 분리
@@ -63,6 +65,7 @@ public class BatchService {
             future.get(batchProperties.maxDuration().toMillis(), TimeUnit.MILLISECONDS);
 
             completeExecution(execution);
+            warmWeeklyStatistics(startDate);
 
             log.info("[BATCH] Posting batch completed - total={}, success={}, retry={}, failed={}",
                     execution.getTotalCount(), execution.getSuccessCount(),
@@ -107,6 +110,15 @@ public class BatchService {
     public void failExecution(BatchExecution execution) {
         execution.fail();
         batchExecutionRepository.save(execution);
+    }
+
+    private void warmWeeklyStatistics(LocalDate startDate) {
+        LocalDate weekStartDate = startDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        try {
+            weeklyPostingSummaryService.refreshSummary(weekStartDate);
+        } catch (RuntimeException e) {
+            log.warn("[BATCH] Weekly statistics cache warming failed - weekStartDate={}", weekStartDate, e);
+        }
     }
 
     private void prepareQueue(BlockingQueue<PostingTask> queue, List<Member> members,

@@ -26,6 +26,7 @@ public class StatisticsService {
     private final PostingRepository postingRepository;
     private final MemberRepository memberRepository;
     private final MonthlyPostingSummaryRepository monthlyPostingSummaryRepository;
+    private final WeeklyPostingSummaryService weeklyPostingSummaryService;
 
     @Transactional(readOnly = true)
     public StatisticsResponse getStatistics(LocalDate startDate, LocalDate endDate) {
@@ -84,37 +85,23 @@ public class StatisticsService {
         return new StatisticsResponse(startDate, endDate, totalPostings, userStats);
     }
 
-    @Transactional(readOnly = true)
     public WeeklyStatisticsResponse getWeeklyStatistics(LocalDate weekStartDate) {
         if (weekStartDate.getDayOfWeek() != DayOfWeek.MONDAY) {
             throw new PostingException(PostingErrorCode.INVALID_WEEK_START_DATE);
         }
 
+        WeeklyPostingSummary summary = weeklyPostingSummaryService.getSummary(weekStartDate);
         long totalMemberCount = memberRepository.countByDeletedFalse();
-        List<Posting> weekPostings = postingRepository.findAllByWeekStartDate(weekStartDate);
 
-        long totalPostingCount = 0;
-        long activeMemberCount = 0;
-
-        for (Posting p : weekPostings) {
-            int memberTotal = nullToZero(p.getMon()) + nullToZero(p.getTue()) + nullToZero(p.getWed())
-                            + nullToZero(p.getThu()) + nullToZero(p.getFri())
-                            + nullToZero(p.getSat()) + nullToZero(p.getSun());
-            if (memberTotal > 0) {
-                activeMemberCount++;
-                totalPostingCount += memberTotal;
-            }
-        }
-
-        double average = activeMemberCount > 0
-            ? Math.round((double) totalPostingCount / activeMemberCount * 100.0) / 100.0
+        double average = summary.activeMemberCount() > 0
+            ? Math.round((double) summary.totalPostingCount() / summary.activeMemberCount() * 100.0) / 100.0
             : 0.0;
 
         return new WeeklyStatisticsResponse(
             weekStartDate,
-            totalPostingCount,
+            summary.totalPostingCount(),
             totalMemberCount,
-            activeMemberCount,
+            summary.activeMemberCount(),
             average
         );
     }
