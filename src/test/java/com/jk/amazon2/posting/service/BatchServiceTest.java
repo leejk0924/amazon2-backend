@@ -3,6 +3,8 @@ package com.jk.amazon2.posting.service;
 import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.posting.config.BatchProperties;
 import com.jk.amazon2.posting.entity.BatchExecution;
+import com.jk.amazon2.posting.exception.BatchAlreadyRunningException;
+import com.jk.amazon2.posting.exception.PostingErrorCode;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.member.repository.MemberRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -14,7 +16,10 @@ import org.mockito.MockitoAnnotations;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -23,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
@@ -279,6 +285,84 @@ class BatchServiceTest {
         assertThat(caller.isAlive()).isFalse();
         assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
         assertThat(interruptedAfterReturn).isTrue();
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("배치가 실행 중이면 두 번째 실행은 기다리지 않고 거절되며 실행 기록을 만들지 않는다")
+    void executeBatch_rejectsSecondCallWhileRunning() throws InterruptedException {
+        // given
+        BatchService service = batchServiceWith(rateLimiter, Duration.ofMinutes(1));
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        holdWorkerIgnoringInterrupt(workerStarted, new CountDownLatch(1), releaseWorker);
+        Set<BatchExecution> createdExecutions = recordSavedExecutions();
+        Thread firstCaller = startCaller(service, new AtomicBoolean(), new AtomicReference<>());
+        LocalDate date = LocalDate.of(2026, 6, 9);
+        try {
+            workerStarted.await();
+
+            // when & then
+            assertThatThrownBy(() -> service.executeBatch(date, date, "TEST"))
+                    .isInstanceOf(BatchAlreadyRunningException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(PostingErrorCode.BATCH_ALREADY_RUNNING);
+            assertThat(createdExecutions).hasSize(1);
+        } finally {
+            releaseWorker.countDown();
+        }
+        firstCaller.join(CALLER_JOIN_TIMEOUT);
+        assertThat(firstCaller.isAlive()).isFalse();
+        assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("앞선 배치가 끝나면 다음 배치를 다시 실행할 수 있다")
+    void executeBatch_runsAgainAfterPreviousCompleted() {
+        // given
+        Set<BatchExecution> createdExecutions = recordSavedExecutions();
+        LocalDate date = LocalDate.of(2026, 6, 9);
+        batchService.executeBatch(date, date, "TEST");
+
+        // when
+        batchService.executeBatch(date, date, "TEST");
+
+        // then
+        assertThat(createdExecutions).hasSize(2);
+        assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("앞선 배치가 예외로 실패해도 다음 배치를 다시 실행할 수 있다")
+    void executeBatch_runsAgainAfterPreviousThrew() {
+        // given
+        given(batchExecutionRepository.save(any(BatchExecution.class)))
+                .willThrow(new IllegalStateException("실행 기록 저장 실패"))
+                .willAnswer(invocation -> {
+                    BatchExecution saved = invocation.getArgument(0);
+                    lastSaved.set(saved);
+                    return saved;
+                });
+        LocalDate date = LocalDate.of(2026, 6, 9);
+        assertThatThrownBy(() -> batchService.executeBatch(date, date, "TEST"))
+                .isInstanceOf(IllegalStateException.class);
+
+        // when
+        batchService.executeBatch(date, date, "TEST");
+
+        // then
+        assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    private Set<BatchExecution> recordSavedExecutions() {
+        Set<BatchExecution> saved = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+        given(batchExecutionRepository.save(any(BatchExecution.class))).willAnswer(invocation -> {
+            BatchExecution execution = invocation.getArgument(0);
+            saved.add(execution);
+            lastSaved.set(execution);
+            return execution;
+        });
+        return saved;
     }
 
     private void holdWorkerIgnoringInterrupt(CountDownLatch workerStarted, CountDownLatch workerCancelled,

@@ -1,6 +1,7 @@
 package com.jk.amazon2.posting.scheduler;
 
 import com.jk.amazon2.posting.entity.BatchExecution;
+import com.jk.amazon2.posting.exception.BatchAlreadyRunningException;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.posting.service.BatchService;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,5 +72,21 @@ class PostingSchedulerTest {
                 .doesNotContain("Weekly batch completed successfully")
                 .contains("Weekly batch did not complete")
                 .contains("status=FAILED");
+    }
+
+    @Test
+    @DisplayName("다른 배치가 실행 중이면 정기 배치를 건너뛰고 경고 로그를 남긴다")
+    void scheduleWeeklyBatch_skipsWithWarningWhenBatchAlreadyRunning(CapturedOutput output) {
+        // given
+        given(batchService.executeBatch(any(), any(), eq("SCHEDULED"))).willThrow(new BatchAlreadyRunningException());
+
+        // when
+        postingScheduler.scheduleWeeklyBatch();
+
+        // then
+        assertThat(output)
+                .contains("WARN")
+                .contains("Weekly batch skipped - another batch is already running")
+                .doesNotContain("Weekly batch failed");
     }
 }

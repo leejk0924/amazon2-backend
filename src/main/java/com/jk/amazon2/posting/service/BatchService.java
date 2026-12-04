@@ -4,6 +4,7 @@ import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.member.repository.MemberRepository;
 import com.jk.amazon2.posting.config.BatchProperties;
 import com.jk.amazon2.posting.entity.BatchExecution;
+import com.jk.amazon2.posting.exception.BatchAlreadyRunningException;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,9 +32,21 @@ public class BatchService {
     private final RateLimiter rateLimiter;
     private final BatchTaskProcessor batchTaskProcessor;
     private final BatchProperties batchProperties;
+    private final AtomicBoolean running = new AtomicBoolean();
 
     // @Transactional 제거 - async 스레드와 트랜잭션 경계를 분리
     public Long executeBatch(LocalDate startDate, LocalDate endDate, String batchType) {
+        if (!running.compareAndSet(false, true)) {
+            throw new BatchAlreadyRunningException();
+        }
+        try {
+            return runBatch(startDate, endDate, batchType);
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private Long runBatch(LocalDate startDate, LocalDate endDate, String batchType) {
         BatchExecution execution = createExecution(batchType, startDate, endDate);
 
         log.info("[BATCH] Posting batch started - type={}, period={}~{}",
