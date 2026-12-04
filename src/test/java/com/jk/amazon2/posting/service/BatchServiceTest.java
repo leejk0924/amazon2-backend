@@ -201,13 +201,13 @@ class BatchServiceTest {
         CountDownLatch failedSaved = signalFailedSave(false);
         AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
         Thread caller = startCaller(batchService, interruptedAfterReturn, new AtomicReference<>());
-        workerCancelled.await();
-
-        // when
-        caller.interrupt();
-
-        // then
         try {
+            workerCancelled.await();
+
+            // when
+            caller.interrupt();
+
+            // then
             assertThat(failedSaved.await(500, TimeUnit.MILLISECONDS)).isFalse();
         } finally {
             releaseWorker.countDown();
@@ -231,14 +231,17 @@ class BatchServiceTest {
         AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
         AtomicReference<RuntimeException> thrown = new AtomicReference<>();
         Thread caller = startCaller(batchService, interruptedAfterReturn, thrown);
-        workerCancelled.await();
+        try {
+            workerCancelled.await();
 
-        // when
-        caller.interrupt();
-        while (caller.isInterrupted()) {
-            Thread.sleep(10);
+            // when
+            caller.interrupt();
+            while (caller.isInterrupted()) {
+                Thread.sleep(10);
+            }
+        } finally {
+            releaseWorker.countDown();
         }
-        releaseWorker.countDown();
 
         // then
         caller.join(CALLER_JOIN_TIMEOUT);
@@ -260,13 +263,13 @@ class BatchServiceTest {
         CountDownLatch failedSaved = signalFailedSave(false);
         AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
         Thread caller = startCaller(service, interruptedAfterReturn, new AtomicReference<>());
-        workerStarted.await();
-
-        // when
-        caller.interrupt();
-
-        // then
         try {
+            workerStarted.await();
+
+            // when
+            caller.interrupt();
+
+            // then
             assertThat(workerCancelled.await(1, TimeUnit.SECONDS)).isTrue();
             assertThat(failedSaved.await(500, TimeUnit.MILLISECONDS)).isFalse();
         } finally {
