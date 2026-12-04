@@ -32,6 +32,7 @@
 
 ## 결과와 한계
 
-- 테스트: `PostingBatchApiIntegrationTest`(Testcontainers MySQL, 실제 `BatchService`, `batch.max-duration=PT1S`)가 `POST /batch`를 호출한다. 작업 처리기를 아무 일도 하지 않게 두면 응답 `status`가 `COMPLETED`인지 본다. 작업 처리기가 작업을 계속 다시 넣게 해 상한을 넘기면 응답 `status`가 `FAILED`인지 본다. 수정 전 코드에서는 두 테스트 모두 `expected: "COMPLETED"`/`"FAILED"` `but was: "IN_PROGRESS"`로 실패했고, 수정 뒤 통과했다.
+- 테스트: `PostingBatchApiIntegrationTest`(Testcontainers MySQL, 실제 `BatchService`)가 `POST /batch`를 호출한다. 기본 실행 시간 상한에서 작업 처리기를 아무 일도 하지 않게 두면 응답 `status`가 `COMPLETED`인지 본다. `batch.max-duration=PT1S`를 준 `@Nested` 클래스에서 작업 처리기가 작업을 계속 다시 넣게 해 상한을 넘기면 응답 `status`가 `FAILED`인지 본다. 짧은 상한은 시간 초과 테스트에만 적용한다. 정상 완료 테스트까지 1초 상한을 쓰면 작업 스레드 시작이 늦어질 때 올바른 구현에서도 `FAILED`를 받을 수 있기 때문이다(PR #95 Codex 리뷰 1회차 F3). 그 대가로 테스트 컨텍스트가 하나 더 뜬다. 수정 전 코드에서는 두 테스트 모두 `expected: "COMPLETED"`/`"FAILED"` `but was: "IN_PROGRESS"`로 실패했고, 수정 뒤 통과했다.
 - 동기 호출인데 202 Accepted를 돌려주는 의미상 불일치는 남는다. `message`도 여전히 "배치 작업 시작됨"이다. 둘 다 응답 계약을 바꾸는 일이라 이 결정에서 다루지 않는다.
-- 응답을 받으려면 배치가 끝날 때까지 기다려야 한다는 점은 그대로다. 수동 배치는 최대 31일(ADR 0004 추가 결정)과 실행 시간 상한(ADR 0002) 안에서만 오래 걸린다.
+- 응답을 받으려면 배치가 끝날 때까지 기다려야 한다는 점은 그대로다. 31일(ADR 0004 추가 결정)은 요청 날짜 범위의 상한이지 시간 상한이 아니다. 실행 시간 상한(ADR 0002, `batch.max-duration`)은 큐 처리 대기(`future.get`)에만 걸린다. 회원 조회, 큐 준비, 상한을 넘긴 뒤 최대 30초의 종료 유예, 상태 저장, 응답 전 상태 조회는 상한 밖이다. 그래서 응답까지 걸리는 시간은 상한보다 길 수 있다(PR #95 Codex 리뷰 1회차 F2).
+- 30초 종료 유예를 넘긴 작업 스레드의 늦은 커밋이 `FAILED`를 덮어쓰면, 응답에도 `IN_PROGRESS`가 담길 수 있다. ADR 0002 "결과와 한계"에 적은 같은 한계다. 응답은 저장된 행을 다시 읽으므로 DB에 남은 값과는 같다. 알려진 한계로 받아들이고 코드는 바꾸지 않는다(메인 에이전트 결정, PR #95 Codex 리뷰 1회차 F1).
