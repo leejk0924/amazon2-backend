@@ -14,7 +14,7 @@
 ## 결정
 
 1. `BatchService.findExecutionStatus(Long executionId)`를 추가한다. 실행 id로 행을 조회해 `status`를 `Optional<String>`으로 돌려준다.
-2. `PostingController.executeBatch()`는 응답 `status`에 이 메서드로 조회한 값(`COMPLETED` 또는 `FAILED`)을 담는다. 응답 시점에 `batch_execution` 행에 저장된 상태를 그대로 읽는 것이다. 행이 없으면 `orElseThrow()`로 예외를 낸다. 방금 만든 실행 행이 없어지는 경우는 정상 흐름에 없다.
+2. `PostingController.executeBatch()`는 응답 `status`에 이 메서드로 조회한 값(정상 흐름에서는 `COMPLETED` 또는 `FAILED`, 늦은 커밋이 조회보다 먼저 일어나면 `IN_PROGRESS`. 결과와 한계 참고)을 담는다. 응답 시점에 `batch_execution` 행에 저장된 상태를 그대로 읽는 것이다. 행이 없으면 `orElseThrow()`로 예외를 낸다. 방금 만든 실행 행이 없어지는 경우는 정상 흐름에 없다.
 3. HTTP 상태 코드(202)와 응답 필드 구성(`batchExecutionId`, `status`, `message`)은 바꾸지 않는다.
 4. `PostingScheduler`의 상태 조회를 같은 메서드로 옮긴다. 스케줄러는 더 이상 `BatchExecutionRepository`에 의존하지 않는다. 행이 없을 때 `null`로 보고 실패 로그를 남기는 기존 동작은 그대로다.
 
