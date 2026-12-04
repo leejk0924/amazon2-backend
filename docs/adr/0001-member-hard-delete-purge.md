@@ -31,6 +31,7 @@
 5. 도메인 의존 방향(posting → category → member)을 지키려고 member는 posting 리포지토리를 직접 쓰지 않는다. 기존 `CategoryValidationPort` 패턴을 따라 `common/port/MemberDataPurgePort`를 두고, posting 도메인의 `PostingMemberDataPurgeAdapter`가 구현한다.
 6. 삭제는 리포지토리별 JPQL 일괄 삭제(`@Modifying @Query`)로 한다. `member` 삭제 뒤 `flush()`해서 FK 오류가 커밋 시점이 아니라 `hardDelete()` 안에서 드러나게 한다. 파기 완료 로그는 flush 순서와 상관없이 커밋 후에만 기록된다(결정 4).
 7. 재현 테스트는 Flyway 마이그레이션으로 만든 운영 스키마 위에서 돈다(`MemberHardDeleteIntegrationTest`, `ddl-auto=none` + 테스트 전용 Flyway 빈).
+8. 상태 확인부터 파기까지 회원 행을 비관적 쓰기 잠금으로 보호한다. `hardDelete()`는 `MemberRepository.findByNicknameWithLock`(`@Lock(PESSIMISTIC_WRITE)`, MySQL `SELECT ... FOR UPDATE`)으로 회원을 조회한다. 복구가 먼저 커밋되면 잠금 조회가 최신 상태를 읽어 `MEMBER_NOT_DELETED`로 거절한다. 영구 삭제가 먼저 잠그면 복구는 커밋을 기다린 뒤 회원을 찾지 못한다.
 
 ## 근거
 
@@ -40,6 +41,7 @@
 - 엔티티별 로드 후 삭제(파생 `deleteBy...`) 대신 일괄 삭제를 쓰면 행 수만큼 쿼리가 늘지 않는다. 특히 #77로 쌓인 `posting_error`가 많을 때 유리하다.
 - 이 로그가 파기 이력이므로 실제로 커밋된 파기만 기록해야 한다. 커밋 후 콜백에 두면 롤백된 파기는 이력에 남지 않는다(통합 테스트로 확인).
 - 수정 전 재현 테스트는 `fk_monthly_summary_member` 위반으로 실패했고, 수정 후 통과한다.
+- 이 PR로 파기 범위가 회원 한 행에서 네 테이블까지 넓어져, 복구와 경합했을 때 잃는 데이터가 커졌다. 잠금 없이 읽은 삭제 상태로 파기하면 그사이 복구된 활성 회원과 그 데이터를 지울 수 있다. 경합 통합 테스트(`hardDelete_afterConcurrentRestoreCommitted_keepsActiveMemberAndData`)는 잠금 조회 도입 전 실패(활성 회원 삭제)했고, 도입 후 통과한다.
 
 ## 기각한 대안
 
@@ -49,6 +51,8 @@
 - **파기 이력 전용 테이블.** 이슈가 요구한 범위를 넘고 마이그레이션이 필요하다. 지금은 로그 한 줄로 충분하다고 판단했다.
 - **도메인 이벤트(`ApplicationEventPublisher`)로 연결.** 동작은 같지만 삭제 순서가 리스너 뒤로 숨는다. 이미 있는 포트 패턴보다 따라가기 어렵다.
 - **member가 posting 리포지토리를 직접 주입.** 하네스 의존 방향 규칙 위반이다.
+- **조건부 삭제(`DELETE FROM member WHERE id = ? AND deleted = true`, 영향 행 수 확인).** 연관 테이블을 먼저 지운 뒤에야 실패를 알 수 있어 롤백 범위는 잠금과 같고, 쿼리만 늘어난다.
+- **낙관적 잠금(`@Version`).** 버전 컬럼을 추가하는 스키마 변경이 필요하다.
 - **기존 통합 테스트 스키마에 FK를 ALTER로 덧붙이기.** 마이그레이션 SQL을 테스트에 복제하게 되어 운영 스키마와 어긋날 수 있다. Flyway로 실제 마이그레이션을 돌리는 쪽을 택했다.
 
 ## 결과와 한계
