@@ -2,6 +2,7 @@ package com.jk.amazon2.posting.service;
 
 import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.member.repository.MemberRepository;
+import com.jk.amazon2.posting.config.BatchProperties;
 import com.jk.amazon2.posting.entity.BatchExecution;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import lombok.RequiredArgsConstructor;
@@ -10,9 +11,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Service
@@ -20,12 +23,14 @@ import java.util.concurrent.*;
 public class BatchService {
 
     private static final int QUEUE_CAPACITY = 1000;
+    private static final Duration WORKER_STOP_TIMEOUT = Duration.ofSeconds(30);
 
     private final BatchExecutionRepository batchExecutionRepository;
     private final MemberRepository memberRepository;
     private final NaverBlogScraper scraper;
     private final RateLimiter rateLimiter;
     private final BatchTaskProcessor batchTaskProcessor;
+    private final BatchProperties batchProperties;
 
     // @Transactional 제거 - async 스레드와 트랜잭션 경계를 분리
     public Long executeBatch(LocalDate startDate, LocalDate endDate, String batchType) {
@@ -36,13 +41,14 @@ public class BatchService {
 
         BlockingQueue<PostingTask> queue = new LinkedBlockingQueue<>(QUEUE_CAPACITY);
         ExecutorService executor = Executors.newSingleThreadExecutor();
+        AtomicBoolean cancelled = new AtomicBoolean();
 
         try {
             List<Member> members = memberRepository.findAll();
             prepareQueue(queue, members, startDate, endDate);
 
-            Future<?> future = executor.submit(() -> processQueue(queue, execution));
-            future.get(); // 스레드 완전 종료 보장
+            Future<?> future = executor.submit(() -> processQueue(queue, execution, cancelled));
+            future.get(batchProperties.maxDuration().toMillis(), TimeUnit.MILLISECONDS);
 
             completeExecution(execution);
 
@@ -57,8 +63,18 @@ public class BatchService {
         } catch (ExecutionException e) {
             failExecution(execution);
             log.error("[BATCH] Batch failed", e.getCause());
+        } catch (TimeoutException e) {
+            cancelWorker(executor, cancelled);
+            boolean interrupted = awaitWorkerStop(executor);
+            failExecution(execution);
+            log.error("[BATCH] Batch exceeded max duration - maxDuration={}, total={}, success={}, retry={}, failed={}",
+                    batchProperties.maxDuration(), execution.getTotalCount(), execution.getSuccessCount(),
+                    execution.getRetryCount(), execution.getFailedCount());
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         } finally {
-            executor.shutdown();
+            cancelWorker(executor, cancelled);
         }
 
         return execution.getId();
@@ -98,21 +114,39 @@ public class BatchService {
         }
     }
 
-    private void processQueue(BlockingQueue<PostingTask> queue, BatchExecution execution) {
-        PostingTask task;
-        while ((task = queue.poll()) != null || !queue.isEmpty()) {
-            if (task == null) {
-                try {
-                    Thread.sleep(100);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
+    private void cancelWorker(ExecutorService executor, AtomicBoolean cancelled) {
+        cancelled.set(true);
+        executor.shutdownNow();
+    }
+
+    private boolean awaitWorkerStop(ExecutorService executor) {
+        long deadline = System.nanoTime() + WORKER_STOP_TIMEOUT.toNanos();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                if (!executor.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    log.warn("[BATCH] Worker did not stop within {}", WORKER_STOP_TIMEOUT);
                 }
-                continue;
+                return interrupted;
+            } catch (InterruptedException e) {
+                interrupted = true;
             }
+        }
+    }
+
+    private void processQueue(BlockingQueue<PostingTask> queue, BatchExecution execution, AtomicBoolean cancelled) {
+        PostingTask task;
+        while (!isCancelled(cancelled) && (task = queue.poll()) != null) {
             rateLimiter.acquire();
+            if (isCancelled(cancelled)) {
+                return;
+            }
             batchTaskProcessor.processTask(task, queue, execution);
         }
+    }
+
+    private boolean isCancelled(AtomicBoolean cancelled) {
+        return cancelled.get() || Thread.currentThread().isInterrupted();
     }
 
     private String getDayOfWeekKr(LocalDate date) {
