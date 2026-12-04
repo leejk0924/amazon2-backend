@@ -1,6 +1,7 @@
 package com.jk.amazon2.posting.controller;
 
 import com.jk.amazon2.posting.dto.BatchCollectionTimeResponse;
+import com.jk.amazon2.posting.dto.CrawlStatusResponse;
 import com.jk.amazon2.posting.dto.MonthlyRankingResponse;
 import com.jk.amazon2.posting.service.MonitoringService;
 import com.jk.amazon2.posting.service.StatisticsService;
@@ -49,6 +50,25 @@ class MonitoringControllerTest {
 
         // when
         ResponseEntity<MonthlyRankingResponse> result = monitoringController.getMonthlyRanking(yearMonth);
+
+        // then
+        assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(result.getBody()).isEqualTo(response);
+    }
+
+    @DisplayName("GET /api/postings/crawl/status - 수집 상태 조회 성공 [200 OK]")
+    @Test
+    void getCrawlStatus_Success() {
+        // given
+        CrawlStatusResponse response = new CrawlStatusResponse(
+            CrawlStatusResponse.Status.GREEN,
+            LocalDateTime.of(2026, 7, 6, 0, 4, 32),
+            23L
+        );
+        given(monitoringService.getCrawlStatus()).willReturn(response);
+
+        // when
+        ResponseEntity<CrawlStatusResponse> result = monitoringController.getCrawlStatus();
 
         // then
         assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);

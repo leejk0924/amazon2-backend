@@ -2,6 +2,7 @@ package com.jk.amazon2.posting.controller;
 
 import com.jk.amazon2.posting.dto.BatchCollectionTimeResponse;
 import com.jk.amazon2.posting.dto.BatchStatusResponse;
+import com.jk.amazon2.posting.dto.CrawlStatusResponse;
 import com.jk.amazon2.posting.dto.ErrorLogDto;
 import com.jk.amazon2.posting.dto.MonthlyRankingResponse;
 import com.jk.amazon2.posting.dto.StatisticsResponse;
@@ -37,6 +38,12 @@ public class MonitoringController implements MonitoringApiSpec {
         @RequestParam LocalDate weekStartDate
     ) {
         BatchCollectionTimeResponse response = monitoringService.getBatchCollectionTime(weekStartDate);
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/crawl/status")
+    public ResponseEntity<CrawlStatusResponse> getCrawlStatus() {
+        CrawlStatusResponse response = monitoringService.getCrawlStatus();
         return ResponseEntity.ok(response);
     }
 

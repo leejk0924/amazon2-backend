@@ -2,6 +2,7 @@ package com.jk.amazon2.posting.controller;
 
 import com.jk.amazon2.posting.dto.BatchCollectionTimeResponse;
 import com.jk.amazon2.posting.dto.BatchStatusResponse;
+import com.jk.amazon2.posting.dto.CrawlStatusResponse;
 import com.jk.amazon2.posting.dto.ErrorLogDto;
 import com.jk.amazon2.posting.dto.MonthlyRankingResponse;
 import com.jk.amazon2.posting.dto.StatisticsResponse;
@@ -31,6 +32,10 @@ public interface MonitoringApiSpec {
     ResponseEntity<BatchCollectionTimeResponse> getBatchCollectionTime(
             @Parameter(description = "주 시작일 (yyyy-MM-dd, 월요일)") LocalDate weekStartDate
     );
+
+    @Operation(summary = "수집 상태 조회", description = "진행 중인 실행을 뺀 가장 최근 배치 실행으로 수집 상태(GREEN/YELLOW/RED)와 마지막 수집 시각을, 이번 주 배치가 수집한 주(지난주)의 포스팅 수를 반환합니다. RED는 가장 최근 실행이 실패한 경우, YELLOW는 완료된 실행이 없거나 마지막 완료가 8일보다 오래된 경우입니다.")
+    @ApiResponse(responseCode = "200", description = "조회 성공")
+    ResponseEntity<CrawlStatusResponse> getCrawlStatus();
 
     @Operation(summary = "스크래핑 에러 목록 조회", description = "재시도 가능한 에러 목록을 페이징 조회합니다.")
     @ApiResponse(responseCode = "200", description = "조회 성공")

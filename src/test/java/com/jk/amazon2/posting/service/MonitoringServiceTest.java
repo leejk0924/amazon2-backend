@@ -2,6 +2,7 @@ package com.jk.amazon2.posting.service;
 
 import com.jk.amazon2.posting.dto.BatchCollectionTimeResponse;
 import com.jk.amazon2.posting.dto.BatchStatusResponse;
+import com.jk.amazon2.posting.dto.CrawlStatusResponse;
 import com.jk.amazon2.posting.dto.ErrorLogDto;
 import com.jk.amazon2.posting.entity.BatchExecution;
 import com.jk.amazon2.posting.entity.PostingDeadLetter;
@@ -11,8 +12,10 @@ import com.jk.amazon2.posting.exception.PostingException;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.posting.repository.PostingDeadLetterRepository;
 import com.jk.amazon2.posting.repository.PostingErrorRepository;
+import com.jk.amazon2.posting.repository.PostingRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -21,8 +24,11 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -45,6 +51,9 @@ class MonitoringServiceTest {
     @Mock
     private PostingDeadLetterRepository deadLetterRepository;
 
+    @Mock
+    private PostingRepository postingRepository;
+
     private MonitoringService monitoringService;
 
     @BeforeEach
@@ -53,8 +62,128 @@ class MonitoringServiceTest {
         monitoringService = new MonitoringService(
             batchExecutionRepository,
             errorRepository,
-            deadLetterRepository
+            deadLetterRepository,
+            postingRepository,
+            Clock.systemDefaultZone()
         );
+    }
+
+    // ============================================================
+    // getCrawlStatus() 테스트
+    // ============================================================
+
+    @Nested
+    @DisplayName("수집 상태 조회")
+    class GetCrawlStatus {
+
+        private static final Instant NOW = Instant.parse("2026-07-08T03:00:00Z");
+
+        private MonitoringService serviceAt(Instant instant) {
+            return new MonitoringService(
+                batchExecutionRepository,
+                errorRepository,
+                deadLetterRepository,
+                postingRepository,
+                Clock.fixed(instant, ZoneOffset.UTC)
+            );
+        }
+
+        private BatchExecution finishedExecution(String status, LocalDateTime completedAt) {
+            BatchExecution execution = mock(BatchExecution.class);
+            given(execution.getStatus()).willReturn(status);
+            given(execution.getCompletedAt()).willReturn(completedAt);
+            return execution;
+        }
+
+        @DisplayName("마지막 완료가 정확히 8일 전이면 GREEN과 그 종료 시각을 반환한다")
+        @Test
+        void completedWithinEightDays_ReturnsGreen() {
+            // given
+            LocalDateTime completedAt = LocalDateTime.of(2026, 6, 30, 3, 0, 0);
+            BatchExecution execution = finishedExecution("COMPLETED", completedAt);
+            given(batchExecutionRepository.findLatestFinishedExecution()).willReturn(Optional.of(execution));
+
+            // when
+            CrawlStatusResponse response = serviceAt(NOW).getCrawlStatus();
+
+            // then
+            assertThat(response.status()).isEqualTo(CrawlStatusResponse.Status.GREEN);
+            assertThat(response.lastCollectedAt()).isEqualTo(completedAt);
+        }
+
+        @DisplayName("마지막 완료가 8일보다 오래되면 YELLOW를 반환한다")
+        @Test
+        void completedMoreThanEightDaysAgo_ReturnsYellow() {
+            // given
+            LocalDateTime completedAt = LocalDateTime.of(2026, 6, 30, 2, 59, 59);
+            BatchExecution execution = finishedExecution("COMPLETED", completedAt);
+            given(batchExecutionRepository.findLatestFinishedExecution()).willReturn(Optional.of(execution));
+
+            // when
+            CrawlStatusResponse response = serviceAt(NOW).getCrawlStatus();
+
+            // then
+            assertThat(response.status()).isEqualTo(CrawlStatusResponse.Status.YELLOW);
+            assertThat(response.lastCollectedAt()).isEqualTo(completedAt);
+        }
+
+        @DisplayName("끝난 실행이 없으면 YELLOW와 빈 마지막 수집 시각을 반환한다")
+        @Test
+        void noFinishedExecution_ReturnsYellow() {
+            // given
+            given(batchExecutionRepository.findLatestFinishedExecution()).willReturn(Optional.empty());
+
+            // when
+            CrawlStatusResponse response = serviceAt(NOW).getCrawlStatus();
+
+            // then
+            assertThat(response.status()).isEqualTo(CrawlStatusResponse.Status.YELLOW);
+            assertThat(response.lastCollectedAt()).isNull();
+        }
+
+        @DisplayName("가장 최근 끝난 실행이 실패면 최근이어도 RED와 그 종료 시각을 반환한다")
+        @Test
+        void latestFinishedFailed_ReturnsRed() {
+            // given
+            LocalDateTime completedAt = LocalDateTime.of(2026, 7, 8, 2, 0, 0);
+            BatchExecution execution = finishedExecution("FAILED", completedAt);
+            given(batchExecutionRepository.findLatestFinishedExecution()).willReturn(Optional.of(execution));
+
+            // when
+            CrawlStatusResponse response = serviceAt(NOW).getCrawlStatus();
+
+            // then
+            assertThat(response.status()).isEqualTo(CrawlStatusResponse.Status.RED);
+            assertThat(response.lastCollectedAt()).isEqualTo(completedAt);
+        }
+
+        @DisplayName("한국 시간 일요일 23:59:59에는 그 주 배치가 수집한 지난주 포스팅 수를 반환한다")
+        @Test
+        void sundayNightKst_CountsWeekCollectedThisWeek() {
+            // given
+            given(batchExecutionRepository.findLatestFinishedExecution()).willReturn(Optional.empty());
+            given(postingRepository.sumTotalByWeekStartDate(LocalDate.of(2026, 6, 29))).willReturn(23L);
+
+            // when
+            CrawlStatusResponse response = serviceAt(Instant.parse("2026-07-12T14:59:59Z")).getCrawlStatus();
+
+            // then
+            assertThat(response.weeklyPostingCount()).isEqualTo(23L);
+        }
+
+        @DisplayName("한국 시간 월요일 00:00이 되면 새 주 배치가 수집하는 직전 주 포스팅 수를 반환한다")
+        @Test
+        void mondayMidnightKst_CountsPreviousWeek() {
+            // given
+            given(batchExecutionRepository.findLatestFinishedExecution()).willReturn(Optional.empty());
+            given(postingRepository.sumTotalByWeekStartDate(LocalDate.of(2026, 7, 6))).willReturn(31L);
+
+            // when
+            CrawlStatusResponse response = serviceAt(Instant.parse("2026-07-12T15:00:00Z")).getCrawlStatus();
+
+            // then
+            assertThat(response.weeklyPostingCount()).isEqualTo(31L);
+        }
     }
 
     // ============================================================

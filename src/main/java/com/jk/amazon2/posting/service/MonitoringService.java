@@ -2,6 +2,7 @@ package com.jk.amazon2.posting.service;
 
 import com.jk.amazon2.posting.dto.BatchCollectionTimeResponse;
 import com.jk.amazon2.posting.dto.BatchStatusResponse;
+import com.jk.amazon2.posting.dto.CrawlStatusResponse;
 import com.jk.amazon2.posting.dto.ErrorLogDto;
 import com.jk.amazon2.posting.entity.BatchExecution;
 import com.jk.amazon2.posting.entity.PostingDeadLetter;
@@ -11,14 +12,20 @@ import com.jk.amazon2.posting.exception.PostingException;
 import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.posting.repository.PostingDeadLetterRepository;
 import com.jk.amazon2.posting.repository.PostingErrorRepository;
+import com.jk.amazon2.posting.repository.PostingRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
 import java.util.Map;
 import java.util.Optional;
 
@@ -26,9 +33,14 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class MonitoringService {
 
+    private static final Duration CRAWL_STALE_THRESHOLD = Duration.ofDays(8);
+    private static final ZoneId COLLECTION_ZONE = ZoneId.of("Asia/Seoul");
+
     private final BatchExecutionRepository batchExecutionRepository;
     private final PostingErrorRepository errorRepository;
     private final PostingDeadLetterRepository deadLetterRepository;
+    private final PostingRepository postingRepository;
+    private final Clock clock;
 
     // 배치 실행 현황 조회
     public BatchStatusResponse getBatchStatus() {
@@ -80,6 +92,32 @@ public class MonitoringService {
             execution.getStartedAt(),
             execution.getCompletedAt()
         );
+    }
+
+    // 수집 상태 조회
+    @Transactional(readOnly = true)
+    public CrawlStatusResponse getCrawlStatus() {
+        Optional<BatchExecution> lastFinished = batchExecutionRepository.findLatestFinishedExecution();
+
+        LocalDate collectedWeekStartDate = LocalDate.now(clock.withZone(COLLECTION_ZONE))
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            .minusWeeks(1);
+
+        return new CrawlStatusResponse(
+            lastFinished.map(this::crawlStatusOf).orElse(CrawlStatusResponse.Status.YELLOW),
+            lastFinished.map(BatchExecution::getCompletedAt).orElse(null),
+            postingRepository.sumTotalByWeekStartDate(collectedWeekStartDate)
+        );
+    }
+
+    private CrawlStatusResponse.Status crawlStatusOf(BatchExecution execution) {
+        if ("FAILED".equals(execution.getStatus())) {
+            return CrawlStatusResponse.Status.RED;
+        }
+        LocalDateTime staleBefore = LocalDateTime.now(clock).minus(CRAWL_STALE_THRESHOLD);
+        return execution.getCompletedAt().isBefore(staleBefore)
+            ? CrawlStatusResponse.Status.YELLOW
+            : CrawlStatusResponse.Status.GREEN;
     }
 
     // 에러 로그 조회
