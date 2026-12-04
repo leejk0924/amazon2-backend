@@ -19,6 +19,7 @@ public class DatabaseCleanupService {
             "posting_error",
             "posting_dead_letter",
             "posting",
+            "monthly_posting_summary",
             "batch_execution",
             "member",
             "blog_category"

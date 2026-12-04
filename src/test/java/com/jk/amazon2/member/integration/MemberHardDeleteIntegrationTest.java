@@ -1,0 +1,112 @@
+package com.jk.amazon2.member.integration;
+
+import com.jk.amazon2.testsupport.CategoryMother;
+import com.jk.amazon2.testsupport.IntegrationTestSupport;
+import com.jk.amazon2.testsupport.MemberMother;
+import io.restassured.module.mockmvc.RestAssuredMockMvc;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+import javax.sql.DataSource;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=none")
+@Import(MemberHardDeleteIntegrationTest.FlywaySchemaConfig.class)
+@DisplayName("[통합] 회원 영구 삭제 - 운영 스키마(Flyway) 기준")
+class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
+
+    private static final List<String> MEMBER_OWNED_TABLES = List.of(
+            "posting",
+            "posting_error",
+            "posting_dead_letter",
+            "monthly_posting_summary"
+    );
+    private static final String CATEGORY_CODE = "DEV";
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class FlywaySchemaConfig {
+        @Bean(initMethod = "migrate")
+        Flyway flyway(DataSource dataSource) {
+            return Flyway.configure()
+                    .dataSource(dataSource)
+                    .locations("classpath:/db/migration")
+                    .load();
+        }
+    }
+
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @BeforeEach
+    void setUp() {
+        RestAssuredMockMvc.mockMvc(mockMvc);
+        jdbcTemplate.update(CategoryMother.INSERT_SQL, CategoryMother.defaultParams(CATEGORY_CODE, "개발"));
+    }
+
+    @DisplayName("[통합] DELETE /members/{nickname}/permanent - 연관 데이터가 있어도 회원과 연관 데이터가 함께 삭제된다 [204 No Content]")
+    @Test
+    void hardDelete_withOwnedData_deletesMemberAndOwnedData() {
+        // given
+        Long targetId = insertMemberWithOwnedData("hard_delete_target", true);
+        Long otherId = insertMemberWithOwnedData("other_member", false);
+
+        // when
+        RestAssuredMockMvc
+                .given()
+                .when()
+                .delete("/members/{nickname}/permanent", "hard_delete_target")
+                .then()
+                .statusCode(HttpStatus.NO_CONTENT.value());
+
+        // then
+        assertThat(countMember(targetId)).isZero();
+        MEMBER_OWNED_TABLES.forEach(table ->
+                assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 삭제", table).isZero());
+
+        assertThat(countMember(otherId)).isEqualTo(1);
+        MEMBER_OWNED_TABLES.forEach(table ->
+                assertThat(countOwnedRows(table, otherId)).as("%s 의 다른 회원 데이터 유지", table).isEqualTo(1));
+    }
+
+    private Long insertMemberWithOwnedData(String nickname, boolean deleted) {
+        Object[] params = deleted
+                ? MemberMother.deletedParams(nickname, CATEGORY_CODE)
+                : MemberMother.activeParams(nickname, CATEGORY_CODE);
+        jdbcTemplate.update(MemberMother.INSERT_SQL, params);
+        Long memberId = jdbcTemplate.queryForObject("SELECT id FROM member WHERE nickname = ?", Long.class, nickname);
+
+        LocalDate weekStart = LocalDate.of(2026, 6, 1);
+        jdbcTemplate.update("INSERT INTO posting (member_id, week_start_date, created_by) VALUES (?, ?, 'system')",
+                memberId, weekStart);
+        jdbcTemplate.update("INSERT INTO posting_error (member_id, target_date, day_of_week, error_message) VALUES (?, ?, 'MONDAY', 'error')",
+                memberId, weekStart);
+        jdbcTemplate.update("INSERT INTO posting_dead_letter (member_id, target_date, day_of_week, error_message) VALUES (?, ?, 'MONDAY', 'error')",
+                memberId, weekStart);
+        jdbcTemplate.update("INSERT INTO monthly_posting_summary (member_id, summary_month, total_count) VALUES (?, ?, 7)",
+                memberId, weekStart);
+        return memberId;
+    }
+
+    private Integer countMember(Long memberId) {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM member WHERE id = ?", Integer.class, memberId);
+    }
+
+    private Integer countOwnedRows(String table, Long memberId) {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM " + table + " WHERE member_id = ?", Integer.class, memberId);
+    }
+}
