@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Service
@@ -40,12 +41,13 @@ public class BatchService {
 
         BlockingQueue<PostingTask> queue = new LinkedBlockingQueue<>(QUEUE_CAPACITY);
         ExecutorService executor = Executors.newSingleThreadExecutor();
+        AtomicBoolean cancelled = new AtomicBoolean();
 
         try {
             List<Member> members = memberRepository.findAll();
             prepareQueue(queue, members, startDate, endDate);
 
-            Future<?> future = executor.submit(() -> processQueue(queue, execution));
+            Future<?> future = executor.submit(() -> processQueue(queue, execution, cancelled));
             future.get(batchProperties.maxDuration().toMillis(), TimeUnit.MILLISECONDS);
 
             completeExecution(execution);
@@ -62,14 +64,14 @@ public class BatchService {
             failExecution(execution);
             log.error("[BATCH] Batch failed", e.getCause());
         } catch (TimeoutException e) {
-            executor.shutdownNow();
+            cancelWorker(executor, cancelled);
             awaitWorkerStop(executor);
             failExecution(execution);
             log.error("[BATCH] Batch exceeded max duration - maxDuration={}, total={}, success={}, retry={}, failed={}",
                     batchProperties.maxDuration(), execution.getTotalCount(), execution.getSuccessCount(),
                     execution.getRetryCount(), execution.getFailedCount());
         } finally {
-            executor.shutdownNow();
+            cancelWorker(executor, cancelled);
         }
 
         return execution.getId();
@@ -109,6 +111,11 @@ public class BatchService {
         }
     }
 
+    private void cancelWorker(ExecutorService executor, AtomicBoolean cancelled) {
+        cancelled.set(true);
+        executor.shutdownNow();
+    }
+
     private void awaitWorkerStop(ExecutorService executor) {
         try {
             if (!executor.awaitTermination(WORKER_STOP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
@@ -119,12 +126,19 @@ public class BatchService {
         }
     }
 
-    private void processQueue(BlockingQueue<PostingTask> queue, BatchExecution execution) {
+    private void processQueue(BlockingQueue<PostingTask> queue, BatchExecution execution, AtomicBoolean cancelled) {
         PostingTask task;
-        while (!Thread.currentThread().isInterrupted() && (task = queue.poll()) != null) {
+        while (!isCancelled(cancelled) && (task = queue.poll()) != null) {
             rateLimiter.acquire();
+            if (isCancelled(cancelled)) {
+                return;
+            }
             batchTaskProcessor.processTask(task, queue, execution);
         }
+    }
+
+    private boolean isCancelled(AtomicBoolean cancelled) {
+        return cancelled.get() || Thread.currentThread().isInterrupted();
     }
 
     private String getDayOfWeekKr(LocalDate date) {

@@ -1,5 +1,7 @@
 package com.jk.amazon2.posting.scheduler;
 
+import com.jk.amazon2.posting.entity.BatchExecution;
+import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.posting.service.BatchService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,6 +17,7 @@ import java.time.DayOfWeek;
 public class PostingScheduler {
 
     private final BatchService batchService;
+    private final BatchExecutionRepository batchExecutionRepository;
 
     /**
      * 매주 월요일 자정(00:00)에 지난주 데이터 수집
@@ -28,8 +31,15 @@ public class PostingScheduler {
         LocalDate weekEndDate = weekStartDate.plusDays(6);
 
         try {
-            batchService.executeBatch(weekStartDate, weekEndDate, "SCHEDULED");
-            log.info("[SCHEDULER] Weekly batch completed successfully");
+            Long executionId = batchService.executeBatch(weekStartDate, weekEndDate, "SCHEDULED");
+            String status = batchExecutionRepository.findById(executionId)
+                    .map(BatchExecution::getStatus)
+                    .orElse(null);
+            if ("COMPLETED".equals(status)) {
+                log.info("[SCHEDULER] Weekly batch completed successfully");
+            } else {
+                log.error("[SCHEDULER] Weekly batch did not complete - executionId={}, status={}", executionId, status);
+            }
         } catch (Exception e) {
             log.error("[SCHEDULER] Weekly batch failed", e);
         }

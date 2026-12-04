@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -41,6 +42,8 @@ class BatchServiceTest {
 
     private final BatchTaskProcessor batchTaskProcessor = mock(BatchTaskProcessor.class, withSettings().stubOnly());
 
+    private final RateLimiter rateLimiter = new RateLimiter(0);
+
     private BatchService batchService;
 
     private final AtomicReference<BatchExecution> lastSaved = new AtomicReference<>();
@@ -52,7 +55,7 @@ class BatchServiceTest {
             batchExecutionRepository,
             memberRepository,
             scraper,
-            new RateLimiter(0),
+            rateLimiter,
             batchTaskProcessor,
             new BatchProperties(SHORT_MAX_DURATION)
         );
@@ -113,5 +116,70 @@ class BatchServiceTest {
         int countAfterStop = processedCount.get();
         Thread.sleep(200);
         assertThat(processedCount.get()).isEqualTo(countAfterStop);
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("처리기가 interrupt를 삼키고 재큐잉해도 상한 뒤에는 처리 호출이 늘지 않는다")
+    void executeBatch_stopsWhenProcessorSwallowsInterrupt() throws InterruptedException {
+        // given
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        AtomicInteger processedCount = new AtomicInteger();
+        doAnswer(invocation -> {
+            worker.set(Thread.currentThread());
+            processedCount.incrementAndGet();
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException ignored) {
+            }
+            BatchService.PostingTask task = invocation.getArgument(0);
+            BlockingQueue<BatchService.PostingTask> queue = invocation.getArgument(1);
+            queue.offer(task);
+            return null;
+        }).when(batchTaskProcessor).processTask(any(), any(), any());
+        LocalDate date = LocalDate.of(2026, 6, 9);
+
+        // when
+        batchService.executeBatch(date, date, "TEST");
+
+        // then
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
+        worker.get().join(Duration.ofSeconds(1));
+        assertThat(worker.get().isAlive()).isFalse();
+        int countAfterStop = processedCount.get();
+        Thread.sleep(200);
+        assertThat(processedCount.get()).isEqualTo(countAfterStop);
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("속도 제한 대기 중에 상한을 넘기면 이미 꺼낸 작업도 처리하지 않는다")
+    void executeBatch_doesNotStartPolledTaskAfterMaxDuration() throws InterruptedException {
+        // given
+        AtomicInteger processedCount = new AtomicInteger();
+        doAnswer(invocation -> {
+            processedCount.incrementAndGet();
+            return null;
+        }).when(batchTaskProcessor).processTask(any(), any(), any());
+        CountDownLatch limiterHeld = new CountDownLatch(1);
+        Thread limiterHolder = new Thread(() -> {
+            synchronized (rateLimiter) {
+                limiterHeld.countDown();
+                try {
+                    Thread.sleep(SHORT_MAX_DURATION.plusMillis(500).toMillis());
+                } catch (InterruptedException ignored) {
+                }
+            }
+        });
+        limiterHolder.start();
+        limiterHeld.await();
+        LocalDate date = LocalDate.of(2026, 6, 9);
+
+        // when
+        batchService.executeBatch(date, date, "TEST");
+
+        // then
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
+        assertThat(processedCount.get()).isZero();
     }
 }
