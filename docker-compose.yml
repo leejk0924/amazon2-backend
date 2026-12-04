@@ -21,6 +21,14 @@ services:
     ports:
       - "3306:3306"
 
+  redis:
+    container_name: "amazon-redis"
+    image: redis:7.4
+    networks:
+      - amazon2
+    ports:
+      - "6379:6379"
+
   github-mcp:
     image: ghcr.io/github/github-mcp-server:latest
     container_name: amazon2-github-mcp

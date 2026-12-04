@@ -19,6 +19,10 @@ spring:
     locations: classpath:/db/migration
     table: flyway_schema_history
     baseline-on-migrate: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
 springdoc:
   api-docs:
     enabled: false
@@ -33,6 +37,13 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    redis:
+      enabled: false
 
 cors:
   allowed-origins: []
+
+batch:
+  rate-limiter:
+    type: in-memory
