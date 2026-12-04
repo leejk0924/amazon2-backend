@@ -26,9 +26,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
@@ -39,6 +41,9 @@ class BatchServiceTest {
 
     private static final Duration SHORT_MAX_DURATION = Duration.ofMillis(300);
     private static final Duration CALLER_JOIN_TIMEOUT = Duration.ofSeconds(5);
+    private static final int MEMBERS_FOR_1001_WEEKLY_TASKS = 143;
+    private static final LocalDate WEEK_START = LocalDate.of(2026, 6, 8);
+    private static final LocalDate WEEK_END = WEEK_START.plusDays(6);
 
     @Mock
     private BatchExecutionRepository batchExecutionRepository;
@@ -352,6 +357,74 @@ class BatchServiceTest {
 
         // then
         assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("작업이 1,000개를 넘어도 배치가 모든 작업을 처리하고 COMPLETED로 끝난다")
+    void executeBatch_processesAllTasksBeyondThousand() throws InterruptedException {
+        // given
+        BatchService service = batchServiceWith(rateLimiter, Duration.ofMinutes(1));
+        AtomicInteger processedCount = new AtomicInteger();
+        willAnswer(invocation -> {
+            processedCount.incrementAndGet();
+            return null;
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
+        given(memberRepository.findAll()).willReturn(membersOf(MEMBERS_FOR_1001_WEEKLY_TASKS));
+
+        // when
+        Thread caller = startWeeklyBatch(service);
+        try {
+            caller.join(CALLER_JOIN_TIMEOUT);
+
+            // then
+            assertThat(caller.isAlive()).isFalse();
+        } finally {
+            stopCaller(caller);
+        }
+        assertThat(processedCount.get()).isEqualTo(1001);
+        assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("작업이 1,000개를 넘는 배치가 끝나면 다음 배치가 거절되지 않고 실행된다")
+    void executeBatch_runsNextBatchAfterBatchBeyondThousand() throws InterruptedException {
+        // given
+        BatchService service = batchServiceWith(rateLimiter, Duration.ofMinutes(1));
+        Set<BatchExecution> createdExecutions = recordSavedExecutions();
+        given(memberRepository.findAll()).willReturn(membersOf(MEMBERS_FOR_1001_WEEKLY_TASKS));
+        Thread firstCaller = startWeeklyBatch(service);
+        try {
+            firstCaller.join(CALLER_JOIN_TIMEOUT);
+
+            // when
+            Throwable thrown = catchThrowable(() -> service.executeBatch(WEEK_START, WEEK_END, "TEST"));
+
+            // then
+            assertThat(thrown).isNull();
+        } finally {
+            stopCaller(firstCaller);
+        }
+        assertThat(createdExecutions).hasSize(2);
+        assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    private List<Member> membersOf(int count) {
+        return IntStream.range(0, count)
+                .mapToObj(i -> Member.of("user-" + i, "name-" + i, "TECH"))
+                .toList();
+    }
+
+    private Thread startWeeklyBatch(BatchService service) {
+        Thread caller = new Thread(() -> service.executeBatch(WEEK_START, WEEK_END, "TEST"));
+        caller.start();
+        return caller;
+    }
+
+    private void stopCaller(Thread caller) throws InterruptedException {
+        caller.interrupt();
+        caller.join(CALLER_JOIN_TIMEOUT);
     }
 
     private Set<BatchExecution> recordSavedExecutions() {
