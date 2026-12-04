@@ -300,7 +300,7 @@ class MemberServiceTest {
             String nickname = "test_member";
             Member member = Member.of(nickname, "test-name", "DEV");
             member.softDelete();
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.of(member));
 
             // When
@@ -315,7 +315,7 @@ class MemberServiceTest {
         void restore_fail_not_found() {
             // Given
             String nickname = "non_existent";
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.empty());
 
             // When & Then
@@ -330,7 +330,7 @@ class MemberServiceTest {
             // Given
             String nickname = "test_member";
             Member member = Member.of(nickname, "test-name", "DEV");
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.of(member));
 
             // When & Then
