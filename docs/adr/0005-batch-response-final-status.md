@@ -1,7 +1,7 @@
 # 0005. 수동 배치 응답에 실행의 최종 상태를 담는다
 
 - Issue: #90
-- PR: TBD-PLACEHOLDER
+- PR: #95
 - Related: #80 (ADR 0002 배치 실행 시간 상한), PR #88 (Codex 리뷰 1회차 F3)
 - 상태: 채택
 
