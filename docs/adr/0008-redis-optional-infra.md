@@ -1,7 +1,7 @@
 # 0008. Redis 인프라는 선택 의존으로 도입한다
 
 - Issue: #66
-- PR: #TBD
+- PR: #99
 - Related: #56 (Docker HEALTHCHECK), #67 (통계 캐싱), #68 (Rate Limiter 저장소 선택)
 - 상태: 채택
 
