@@ -1,10 +1,12 @@
 package com.jk.amazon2.testsupport;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.sql.Statement;
 import java.util.List;
 
 @Component
@@ -26,8 +28,18 @@ public class DatabaseCleanupService {
     );
 
     public void truncateAll() {
-        jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
-        TABLE_NAMES.forEach(table -> jdbcTemplate.execute("TRUNCATE TABLE " + table));
-        jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 1");
+        jdbcTemplate.execute((ConnectionCallback<Void>) connection -> {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("SET FOREIGN_KEY_CHECKS = 0");
+                try {
+                    for (String table : TABLE_NAMES) {
+                        statement.execute("TRUNCATE TABLE " + table);
+                    }
+                } finally {
+                    statement.execute("SET FOREIGN_KEY_CHECKS = 1");
+                }
+            }
+            return null;
+        });
     }
 }

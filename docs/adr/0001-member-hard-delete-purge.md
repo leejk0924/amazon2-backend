@@ -27,9 +27,9 @@
 1. `hardDelete()`는 같은 트랜잭션 안에서 `member_id`를 참조하는 네 테이블의 행을 먼저 지우고, 그다음 `member`를 지운다.
 2. 스키마는 바꾸지 않는다. `ON DELETE CASCADE`를 도입하지 않는다.
 3. 집계 테이블(`monthly_posting_summary`)도 익명화하지 않고 지운다.
-4. 파기 이력은 별도 테이블 없이 로그 한 줄(`[MEMBER] 회원 영구 삭제 완료 - memberId={}`)로 남긴다. 닉네임 같은 개인정보는 로그에 넣지 않는다.
+4. 파기 이력은 별도 테이블 없이 로그 한 줄(`[MEMBER] 회원 영구 삭제 완료 - memberId={}`)로 남긴다. 이 로그는 트랜잭션이 커밋된 뒤(`TransactionSynchronization.afterCommit`)에 한 번만 기록한다. 롤백되면 남기지 않는다. 닉네임 같은 개인정보는 로그에 넣지 않는다.
 5. 도메인 의존 방향(posting → category → member)을 지키려고 member는 posting 리포지토리를 직접 쓰지 않는다. 기존 `CategoryValidationPort` 패턴을 따라 `common/port/MemberDataPurgePort`를 두고, posting 도메인의 `PostingMemberDataPurgeAdapter`가 구현한다.
-6. 삭제는 리포지토리별 JPQL 일괄 삭제(`@Modifying @Query`)로 한다. `member` 삭제 뒤 `flush()`해서 FK 오류가 로그 기록 전에 드러나게 한다.
+6. 삭제는 리포지토리별 JPQL 일괄 삭제(`@Modifying @Query`)로 한다. `member` 삭제 뒤 `flush()`해서 FK 오류가 커밋 시점이 아니라 `hardDelete()` 안에서 드러나게 한다. 파기 완료 로그는 flush 순서와 상관없이 커밋 후에만 기록된다(결정 4).
 7. 재현 테스트는 Flyway 마이그레이션으로 만든 운영 스키마 위에서 돈다(`MemberHardDeleteIntegrationTest`, `ddl-auto=none` + 테스트 전용 Flyway 빈).
 
 ## 근거
@@ -38,12 +38,14 @@
 - 삭제 대상과 순서가 어댑터 한 곳에 코드로 드러나서 검증하기 쉽다.
 - 포트/어댑터는 이미 member → category 사이에 쓰는 패턴이라 새 개념을 들이지 않는다. 동기 호출이라 같은 트랜잭션에 묶이고, 실패하면 전부 롤백된다.
 - 엔티티별 로드 후 삭제(파생 `deleteBy...`) 대신 일괄 삭제를 쓰면 행 수만큼 쿼리가 늘지 않는다. 특히 #77로 쌓인 `posting_error`가 많을 때 유리하다.
+- 이 로그가 파기 이력이므로 실제로 커밋된 파기만 기록해야 한다. 커밋 후 콜백에 두면 롤백된 파기는 이력에 남지 않는다(통합 테스트로 확인).
 - 수정 전 재현 테스트는 `fk_monthly_summary_member` 위반으로 실패했고, 수정 후 통과한다.
 
 ## 기각한 대안
 
 - **DB `ON DELETE CASCADE`.** 운영 로그 테이블과 개인정보 테이블에 서로 다른 삭제 정책이 스키마 수준에서 섞인다. 마이그레이션도 필요하다. 삭제 범위가 코드에서 보이지 않게 된다.
 - **집계 테이블 익명화.** `monthly_posting_summary.member_id`를 nullable로 바꾸는 스키마 변경이 필요하다. 통계 보존 요구가 이슈에서 확정되지 않았다.
+- **커밋 전에 완료 로그 기록.** `flush()` 뒤에 바로 로그를 쓰면 바깥 트랜잭션이나 커밋 단계에서 롤백돼도 로그가 남는다. 파기되지 않은 회원이 파기된 것처럼 거짓 이력이 생긴다.
 - **파기 이력 전용 테이블.** 이슈가 요구한 범위를 넘고 마이그레이션이 필요하다. 지금은 로그 한 줄로 충분하다고 판단했다.
 - **도메인 이벤트(`ApplicationEventPublisher`)로 연결.** 동작은 같지만 삭제 순서가 리스너 뒤로 숨는다. 이미 있는 포트 패턴보다 따라가기 어렵다.
 - **member가 posting 리포지토리를 직접 주입.** 하네스 의존 방향 규칙 위반이다.

@@ -11,6 +11,7 @@ import com.jk.amazon2.member.repository.MemberRepository;
 import com.jk.amazon2.member.dto.MemberCommand;
 import com.jk.amazon2.member.dto.MemberResult;
 import org.assertj.core.api.SoftAssertions;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -20,6 +21,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Optional;
 
@@ -341,6 +343,16 @@ class MemberServiceTest {
     @Nested
     @DisplayName("Member 영구 삭제 - 단위 테스트")
     class HardDeleteMember {
+        @BeforeEach
+        void initTransactionSynchronization() {
+            TransactionSynchronizationManager.initSynchronization();
+        }
+
+        @AfterEach
+        void clearTransactionSynchronization() {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
         @Test
         @DisplayName("회원 영구 삭제 성공 [success]")
         void hardDelete_success() {

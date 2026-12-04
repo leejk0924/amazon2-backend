@@ -1,21 +1,27 @@
 package com.jk.amazon2.member.integration;
 
+import com.jk.amazon2.member.service.MemberService;
 import com.jk.amazon2.testsupport.CategoryMother;
 import com.jk.amazon2.testsupport.IntegrationTestSupport;
 import com.jk.amazon2.testsupport.MemberMother;
 import io.restassured.module.mockmvc.RestAssuredMockMvc;
+import io.restassured.module.mockmvc.response.MockMvcResponse;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.time.LocalDate;
@@ -25,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=none")
 @Import(MemberHardDeleteIntegrationTest.FlywaySchemaConfig.class)
+@ExtendWith(OutputCaptureExtension.class)
 @DisplayName("[통합] 회원 영구 삭제 - 운영 스키마(Flyway) 기준")
 class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
 
@@ -35,6 +42,7 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
             "monthly_posting_summary"
     );
     private static final String CATEGORY_CODE = "DEV";
+    private static final String PURGE_LOG_PREFIX = "[MEMBER] 회원 영구 삭제 완료 - memberId=";
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FlywaySchemaConfig {
@@ -51,6 +59,10 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
     private MockMvc mockMvc;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private MemberService memberService;
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @BeforeEach
     void setUp() {
@@ -60,20 +72,20 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
 
     @DisplayName("[통합] DELETE /members/{nickname}/permanent - 연관 데이터가 있어도 회원과 연관 데이터가 함께 삭제된다 [204 No Content]")
     @Test
-    void hardDelete_withOwnedData_deletesMemberAndOwnedData() {
+    void hardDelete_withOwnedData_deletesMemberAndOwnedData(CapturedOutput output) {
         // given
         Long targetId = insertMemberWithOwnedData("hard_delete_target", true);
         Long otherId = insertMemberWithOwnedData("other_member", false);
 
         // when
-        RestAssuredMockMvc
+        MockMvcResponse response = RestAssuredMockMvc
                 .given()
                 .when()
-                .delete("/members/{nickname}/permanent", "hard_delete_target")
-                .then()
-                .statusCode(HttpStatus.NO_CONTENT.value());
+                .delete("/members/{nickname}/permanent", "hard_delete_target");
 
         // then
+        assertThat(response.statusCode()).isEqualTo(HttpStatus.NO_CONTENT.value());
+        assertThat(output).contains(PURGE_LOG_PREFIX + targetId);
         assertThat(countMember(targetId)).isZero();
         MEMBER_OWNED_TABLES.forEach(table ->
                 assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 삭제", table).isZero());
@@ -81,6 +93,25 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
         assertThat(countMember(otherId)).isEqualTo(1);
         MEMBER_OWNED_TABLES.forEach(table ->
                 assertThat(countOwnedRows(table, otherId)).as("%s 의 다른 회원 데이터 유지", table).isEqualTo(1));
+    }
+
+    @DisplayName("[통합] 영구 삭제 트랜잭션이 롤백되면 회원과 연관 데이터가 남고 파기 완료 로그도 남지 않는다 [rollback]")
+    @Test
+    void hardDelete_rolledBack_keepsDataAndWritesNoPurgeLog(CapturedOutput output) {
+        // given
+        Long targetId = insertMemberWithOwnedData("hard_delete_target", true);
+
+        // when
+        transactionTemplate.executeWithoutResult(status -> {
+            memberService.hardDelete("hard_delete_target");
+            status.setRollbackOnly();
+        });
+
+        // then
+        assertThat(output).doesNotContain(PURGE_LOG_PREFIX + targetId);
+        assertThat(countMember(targetId)).isEqualTo(1);
+        MEMBER_OWNED_TABLES.forEach(table ->
+                assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 유지", table).isEqualTo(1));
     }
 
     private Long insertMemberWithOwnedData(String nickname, boolean deleted) {

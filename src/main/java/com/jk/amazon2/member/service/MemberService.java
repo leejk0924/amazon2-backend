@@ -15,6 +15,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Slf4j
 @Service
@@ -96,6 +98,12 @@ public class MemberService {
         memberDataPurgePort.purgeByMemberId(member.getId());
         memberRepository.delete(member);
         memberRepository.flush();
-        log.info("[MEMBER] 회원 영구 삭제 완료 - memberId={}", member.getId());
+        Long memberId = member.getId();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                log.info("[MEMBER] 회원 영구 삭제 완료 - memberId={}", memberId);
+            }
+        });
     }
 }
