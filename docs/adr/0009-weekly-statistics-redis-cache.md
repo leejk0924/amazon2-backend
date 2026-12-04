@@ -49,13 +49,14 @@ ADR 0008은 Redis를 선택 의존으로 들였다. Redis 서버가 없어도 �
 
 ## 결과와 한계
 
-- 테스트. `StatisticsCacheIntegrationTest`(Testcontainers Redis)는 같은 주를 두 번 조회하면 포스팅 저장소가 한 번만 불리는지, 키 `statistics:weekly:2025-01-06`에 집계 값이 TTL 14일로 저장되는지, TTL을 1분으로 줄인 뒤 다시 조회하면 14일로 돌아오는지 확인한다. 같은 테스트는 회원 수가 1에서 2로 바뀌면 같은 주 재조회의 전체 회원 수가 2이고 포스팅 집계 조회는 한 번뿐인지도 확인한다. `WeeklyStatisticsWithoutRedisIntegrationTest`는 아무도 듣지 않는 포트를 Redis 주소로 주고 주간 통계 API가 200과 DB 값을 돌려주는지 확인한다. `WeeklyStatisticsCacheWarmingIntegrationTest`(MySQL, Redis 컨테이너)는 배치 전 캐시에 0건 값을 넣고 TTL을 1분으로 줄인 뒤 배치를 돌린다. 삭제 없이도 같은 키에 새 값(5건)이 있고 TTL이 14일인지, API 응답이 새 값인지 확인한다. `BatchServiceTest`는 수집 주의 `refreshSummary` 호출, 워밍 실패 시에도 `COMPLETED`, `FAILED`면 워밍하지 않음을 확인한다.
+- 테스트. `StatisticsCacheIntegrationTest`(Testcontainers Redis)는 같은 주를 두 번 조회하면 포스팅 저장소가 한 번만 불리는지, 키 `statistics:weekly:2025-01-06`에 집계 값이 TTL 14일로 저장되는지, TTL을 1분으로 줄인 뒤 다시 조회하면 14일로 돌아오는지 확인한다. 같은 테스트는 회원 수가 1에서 2로 바뀌면 같은 주 재조회의 전체 회원 수가 2이고 포스팅 집계 조회는 한 번뿐인지도 확인한다. `WeeklyStatisticsWithoutRedisIntegrationTest`는 아무도 듣지 않는 포트를 Redis 주소로 주고 주간 통계 API가 200과 DB 값을 돌려주는지 확인한다. `WeeklyStatisticsCacheWarmingIntegrationTest`(MySQL, Redis 컨테이너)는 배치 전 캐시에 0건 값을 넣고 TTL을 1분으로 줄인 뒤 배치를 돌린다. 삭제 없이도 같은 키에 새 값(5건)이 있고 TTL이 14일인지, `StatisticsService.getWeeklyStatistics`의 반환값이 새 값인지 확인한다. `BatchServiceTest`는 수집 주의 `refreshSummary` 호출, 워밍 실패 시에도 `COMPLETED`, `FAILED`면 워밍하지 않음을 확인한다.
 - 깨뜨려 보기. `enableTimeToIdle()`을 빼면 TTL 갱신 테스트가, 처리기를 `SimpleCacheErrorHandler`로 바꾸면 Redis 없음 테스트가, 워밍 호출을 빼면 워밍 통합 테스트가 실패했다. 즉시 쓰기를 켜기 전에는 워밍 통합 테스트가 실패했다. 워밍을 `refreshSummary` 대신 `getSummary`로 부르면(삭제가 실패한 상황과 같다) 워밍 통합 테스트가 옛 값 때문에 실패했다. 전체 회원 수를 고정값으로 바꾸면 회원 수 테스트가 실패했다.
 - 전체 `./gradlew test`가 통과했다(291개, 실패 0, 스킵 1. 스킵은 기존 `MemberIntegrationTest`의 것이다).
 - 워밍은 배치 시작일이 속한 한 주만 다시 채운다. 여러 주에 걸친 수동 배치는 나머지 주의 캐시를 그대로 둔다.
 - time-to-idle 때문에 14일 안에 한 번이라도 조회되는 주는 캐시가 계속 살아 있다. 배치 완료 외의 경로로 포스팅이 바뀌면(예: 오류 재시도로 `PostingService.savePosting`이 다시 저장) 그 주의 캐시는 다음 배치 워밍 전까지 옛 값을 돌려준다.
+- 회원 영구 삭제 후 캐시 미갱신은 #101에서 다룬다.
 - 늦은 캐시 쓰기 경합(PR #100 리뷰 F1, 알려진 한계로 수용). 배치 워밍 직전에 캐시 미스로 시작한 조회가 옛 DB 값을 읽고, 워밍이 새 값을 쓴 뒤에 옛 값을 쓰면 캐시는 옛 집계를 갖는다. 경합 창은 그 조회 한 번의 DB 집계 시간이고, 워밍 순간에 같은 주를 조회해야 겹친다. 정기 배치는 한국 시간 월요일 00:00에 시작해 직전 주를 수집하므로 그 주를 그 순간 조회하는 사용자는 드물다고 본다(추정, 측정하지 않음). 겹치면 다음 배치는 다른 주를 수집하므로, time-to-idle로 조회가 이어지는 동안 옛 값이 남는다. 그 주를 수동 배치로 다시 돌리면 워밍이 덮어쓴다.
 - 캐시 값 타입이 `WeeklyStatisticsResponse`에서 `WeeklyPostingSummary`로 바뀌었다. 키 형식은 같다. 이 PR의 첫 버전을 로컬에서 돌려 Redis에 옛 타입 값이 남아 있으면 조회가 형 변환 오류로 실패할 것이므로(추론, 확인 안 함) 그 키를 지워야 한다. 운영에는 아직 배포되지 않아 해당하지 않는다.
 - Redis 장애 중에는 요청마다 조회와 저장 두 번 연결을 시도하고 WARN 로그 두 줄을 남긴다. 연결 거부는 바로 실패하지만, 패킷이 버려지는 장애에서는 Lettuce 연결 타임아웃만큼 응답이 늦어질 수 있다(측정하지 않은 추정).
 - `GETEX`는 Redis 6.2 이상 명령이다. 로컬 docker-compose와 테스트는 `redis:7.4`를 쓴다. 운영 Redis도 6.2 이상이어야 한다.
-- Redis 컨테이너를 쓰지 않는 기존 통합 테스트는 `localhost:6379`를 바라본다. 개발자 PC에서 로컬 Redis가 떠 있으면 그 테스트들이 주간 통계를 조회할 때 로컬 Redis에 캐시를 쓴다. 지금은 그런 기존 테스트가 없다.
+- 테스트 프로필(`src/test/resources/application-test.properties`)은 Redis 주소를 `localhost:1`로 둔다. 개발용 `localhost:6379`에 로컬 Redis가 떠 있어도 테스트가 그 Redis에 캐시를 쓰지 않는다(PR #100 리뷰 2회차 F3). Redis 컨테이너를 쓰는 테스트는 `@ServiceConnection`이 이 주소를 덮어쓴다. 컨테이너 없이 도는 기존 테스트(예: 배치를 실제로 돌리는 `PostingBatchIntegrationTest`)는 연결이 거부되고 캐시 오류 처리기가 WARN 로그만 남겨 DB 값으로 진행한다.
