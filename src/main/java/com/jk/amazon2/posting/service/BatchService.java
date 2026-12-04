@@ -57,22 +57,16 @@ public class BatchService {
                     execution.getRetryCount(), execution.getFailedCount());
 
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            failExecution(execution);
+            stopWorkerThenFail(executor, cancelled, execution, true);
             log.error("[BATCH] Batch interrupted", e);
         } catch (ExecutionException e) {
             failExecution(execution);
             log.error("[BATCH] Batch failed", e.getCause());
         } catch (TimeoutException e) {
-            cancelWorker(executor, cancelled);
-            boolean interrupted = awaitWorkerStop(executor);
-            failExecution(execution);
+            stopWorkerThenFail(executor, cancelled, execution, false);
             log.error("[BATCH] Batch exceeded max duration - maxDuration={}, total={}, success={}, retry={}, failed={}",
                     batchProperties.maxDuration(), execution.getTotalCount(), execution.getSuccessCount(),
                     execution.getRetryCount(), execution.getFailedCount());
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
         } finally {
             cancelWorker(executor, cancelled);
         }
@@ -110,6 +104,19 @@ public class BatchService {
                     log.error("Queue interrupted while preparing", e);
                 }
                 current = current.plusDays(1);
+            }
+        }
+    }
+
+    private void stopWorkerThenFail(ExecutorService executor, AtomicBoolean cancelled,
+                                    BatchExecution execution, boolean callerInterrupted) {
+        cancelWorker(executor, cancelled);
+        boolean interruptedDuringGrace = awaitWorkerStop(executor);
+        try {
+            failExecution(execution);
+        } finally {
+            if (callerInterrupted || interruptedDuringGrace) {
+                Thread.currentThread().interrupt();
             }
         }
     }

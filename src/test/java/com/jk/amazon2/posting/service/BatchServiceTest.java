@@ -32,6 +32,7 @@ import static org.mockito.Mockito.withSettings;
 class BatchServiceTest {
 
     private static final Duration SHORT_MAX_DURATION = Duration.ofMillis(300);
+    private static final Duration CALLER_JOIN_TIMEOUT = Duration.ofSeconds(5);
 
     @Mock
     private BatchExecutionRepository batchExecutionRepository;
@@ -53,7 +54,7 @@ class BatchServiceTest {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        batchService = batchServiceWith(rateLimiter);
+        batchService = batchServiceWith(rateLimiter, SHORT_MAX_DURATION);
         given(batchExecutionRepository.save(any(BatchExecution.class))).willAnswer(invocation -> {
             BatchExecution saved = invocation.getArgument(0);
             lastSaved.set(saved);
@@ -62,14 +63,14 @@ class BatchServiceTest {
         given(memberRepository.findAll()).willReturn(List.of(Member.of("test-user", "test-name", "TECH")));
     }
 
-    private BatchService batchServiceWith(RateLimiter limiter) {
+    private BatchService batchServiceWith(RateLimiter limiter, Duration maxDuration) {
         return new BatchService(
             batchExecutionRepository,
             memberRepository,
             scraper,
             limiter,
             batchTaskProcessor,
-            new BatchProperties(SHORT_MAX_DURATION)
+            new BatchProperties(maxDuration)
         );
     }
 
@@ -177,7 +178,7 @@ class BatchServiceTest {
                 }
             }
         };
-        BatchService service = batchServiceWith(limiterReleasedOnlyByCancel);
+        BatchService service = batchServiceWith(limiterReleasedOnlyByCancel, SHORT_MAX_DURATION);
         LocalDate date = LocalDate.of(2026, 6, 9);
 
         // when
@@ -193,9 +194,97 @@ class BatchServiceTest {
     @DisplayName("종료 유예 중 호출 스레드가 interrupt되어도 작업 스레드가 멈춘 뒤 FAILED를 저장하고 interrupt 상태를 되돌린다")
     void executeBatch_waitsForWorkerStopWhenInterruptedDuringGrace() throws InterruptedException {
         // given
+        CountDownLatch workerStarted = new CountDownLatch(1);
         CountDownLatch workerCancelled = new CountDownLatch(1);
         CountDownLatch releaseWorker = new CountDownLatch(1);
+        holdWorkerIgnoringInterrupt(workerStarted, workerCancelled, releaseWorker);
+        CountDownLatch failedSaved = signalFailedSave(false);
+        AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
+        Thread caller = startCaller(batchService, interruptedAfterReturn, new AtomicReference<>());
+        try {
+            workerCancelled.await();
+
+            // when
+            caller.interrupt();
+
+            // then
+            assertThat(failedSaved.await(500, TimeUnit.MILLISECONDS)).isFalse();
+        } finally {
+            releaseWorker.countDown();
+        }
+        caller.join(CALLER_JOIN_TIMEOUT);
+        assertThat(caller.isAlive()).isFalse();
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
+        assertThat(interruptedAfterReturn).isTrue();
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("종료 유예 중 받은 interrupt는 FAILED 저장이 예외로 끝나도 되돌린다")
+    void executeBatch_restoresInterruptWhenFailedSaveThrows() throws InterruptedException {
+        // given
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch workerCancelled = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        holdWorkerIgnoringInterrupt(workerStarted, workerCancelled, releaseWorker);
+        signalFailedSave(true);
+        AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
+        AtomicReference<RuntimeException> thrown = new AtomicReference<>();
+        Thread caller = startCaller(batchService, interruptedAfterReturn, thrown);
+        try {
+            workerCancelled.await();
+
+            // when
+            caller.interrupt();
+            while (caller.isInterrupted()) {
+                Thread.sleep(10);
+            }
+        } finally {
+            releaseWorker.countDown();
+        }
+
+        // then
+        caller.join(CALLER_JOIN_TIMEOUT);
+        assertThat(caller.isAlive()).isFalse();
+        assertThat(thrown.get()).isInstanceOf(IllegalStateException.class);
+        assertThat(interruptedAfterReturn).isTrue();
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("작업 완료 대기 중 호출 스레드가 interrupt되면 작업 스레드를 먼저 멈춘 뒤 FAILED를 저장하고 interrupt 상태를 되돌린다")
+    void executeBatch_stopsWorkerBeforeFailingWhenInterruptedWhileWaiting() throws InterruptedException {
+        // given
+        BatchService service = batchServiceWith(rateLimiter, Duration.ofMinutes(1));
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch workerCancelled = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        holdWorkerIgnoringInterrupt(workerStarted, workerCancelled, releaseWorker);
+        CountDownLatch failedSaved = signalFailedSave(false);
+        AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
+        Thread caller = startCaller(service, interruptedAfterReturn, new AtomicReference<>());
+        try {
+            workerStarted.await();
+
+            // when
+            caller.interrupt();
+
+            // then
+            assertThat(workerCancelled.await(1, TimeUnit.SECONDS)).isTrue();
+            assertThat(failedSaved.await(500, TimeUnit.MILLISECONDS)).isFalse();
+        } finally {
+            releaseWorker.countDown();
+        }
+        caller.join(CALLER_JOIN_TIMEOUT);
+        assertThat(caller.isAlive()).isFalse();
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
+        assertThat(interruptedAfterReturn).isTrue();
+    }
+
+    private void holdWorkerIgnoringInterrupt(CountDownLatch workerStarted, CountDownLatch workerCancelled,
+                                             CountDownLatch releaseWorker) {
         willAnswer(invocation -> {
+            workerStarted.countDown();
             while (true) {
                 try {
                     releaseWorker.await();
@@ -205,32 +294,37 @@ class BatchServiceTest {
                 }
             }
         }).given(batchTaskProcessor).processTask(any(), any(), any());
+    }
+
+    private CountDownLatch signalFailedSave(boolean throwOnFailed) {
         CountDownLatch failedSaved = new CountDownLatch(1);
         given(batchExecutionRepository.save(any(BatchExecution.class))).willAnswer(invocation -> {
             BatchExecution saved = invocation.getArgument(0);
             lastSaved.set(saved);
             if ("FAILED".equals(saved.getStatus())) {
                 failedSaved.countDown();
+                if (throwOnFailed) {
+                    throw new IllegalStateException("FAILED 저장 실패");
+                }
             }
             return saved;
         });
-        AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
+        return failedSaved;
+    }
+
+    private Thread startCaller(BatchService service, AtomicBoolean interruptedAfterReturn,
+                               AtomicReference<RuntimeException> thrown) {
         LocalDate date = LocalDate.of(2026, 6, 9);
         Thread caller = new Thread(() -> {
-            batchService.executeBatch(date, date, "TEST");
-            interruptedAfterReturn.set(Thread.currentThread().isInterrupted());
+            try {
+                service.executeBatch(date, date, "TEST");
+            } catch (RuntimeException e) {
+                thrown.set(e);
+            } finally {
+                interruptedAfterReturn.set(Thread.currentThread().isInterrupted());
+            }
         });
         caller.start();
-        workerCancelled.await();
-
-        // when
-        caller.interrupt();
-
-        // then
-        assertThat(failedSaved.await(500, TimeUnit.MILLISECONDS)).isFalse();
-        releaseWorker.countDown();
-        caller.join();
-        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
-        assertThat(interruptedAfterReturn).isTrue();
+        return caller;
     }
 }

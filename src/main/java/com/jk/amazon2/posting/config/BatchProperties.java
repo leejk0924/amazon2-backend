@@ -8,12 +8,13 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "batch")
 public record BatchProperties(@DefaultValue("PT2H") Duration maxDuration) {
 
+    private static final Duration MIN_MILLIS_DURATION = Duration.ofMillis(1);
     private static final Duration MAX_MILLIS_DURATION = Duration.ofMillis(Long.MAX_VALUE);
 
     public BatchProperties {
-        if (!maxDuration.isPositive() || maxDuration.compareTo(MAX_MILLIS_DURATION) > 0) {
+        if (maxDuration.compareTo(MIN_MILLIS_DURATION) < 0 || maxDuration.compareTo(MAX_MILLIS_DURATION) > 0) {
             throw new IllegalArgumentException(
-                    "batch.max-duration은 0보다 크고 밀리초로 표현할 수 있어야 합니다: " + maxDuration);
+                    "batch.max-duration은 1밀리초 이상이고 밀리초로 표현할 수 있어야 합니다: " + maxDuration);
         }
     }
 }
