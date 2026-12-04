@@ -11,7 +11,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
-import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -36,7 +35,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willAnswer;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.withSettings;
 
@@ -62,7 +60,7 @@ class BatchServiceTest {
     private final RateLimiter rateLimiter = new RateLimiter(0);
 
     @Mock
-    private StatisticsService statisticsService;
+    private WeeklyPostingSummaryService weeklyPostingSummaryService;
 
     private BatchService batchService;
 
@@ -88,7 +86,7 @@ class BatchServiceTest {
             limiter,
             batchTaskProcessor,
             new BatchProperties(maxDuration),
-            statisticsService
+            weeklyPostingSummaryService
         );
     }
 
@@ -111,7 +109,7 @@ class BatchServiceTest {
     }
 
     @Test
-    @DisplayName("배치가 COMPLETED로 끝나면 시작일이 속한 주의 캐시를 지운 뒤 다시 조회해 채운다")
+    @DisplayName("배치가 COMPLETED로 끝나면 시작일이 속한 주의 포스팅 집계 캐시를 다시 계산해 덮어쓴다")
     void executeBatch_warmsWeeklyStatisticsOfStartDateWeekWhenCompleted() {
         // given
         LocalDate tuesday = LocalDate.of(2026, 6, 9);
@@ -120,16 +118,14 @@ class BatchServiceTest {
         batchService.executeBatch(tuesday, tuesday, "TEST");
 
         // then
-        InOrder inOrder = inOrder(statisticsService);
-        inOrder.verify(statisticsService).evictWeeklyStatistics(WEEK_START);
-        inOrder.verify(statisticsService).getWeeklyStatistics(WEEK_START);
+        then(weeklyPostingSummaryService).should().refreshSummary(WEEK_START);
     }
 
     @Test
     @DisplayName("캐시 워밍이 실패해도 배치는 COMPLETED로 끝나고 예외를 던지지 않는다")
     void executeBatch_completesEvenWhenWarmingFails() {
         // given
-        given(statisticsService.getWeeklyStatistics(any())).willThrow(new IllegalStateException("캐시 워밍 실패"));
+        given(weeklyPostingSummaryService.refreshSummary(any())).willThrow(new IllegalStateException("캐시 워밍 실패"));
         LocalDate date = LocalDate.of(2026, 6, 9);
 
         // when
@@ -158,7 +154,7 @@ class BatchServiceTest {
 
         // then
         assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
-        then(statisticsService).shouldHaveNoInteractions();
+        then(weeklyPostingSummaryService).shouldHaveNoInteractions();
     }
 
     @Test

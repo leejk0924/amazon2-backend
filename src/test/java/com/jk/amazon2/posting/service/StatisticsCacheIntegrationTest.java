@@ -30,7 +30,8 @@ import static org.mockito.Mockito.times;
 
 @Tag("integration")
 @DataRedisTest
-@Import({RedisConfig.class, CacheConfig.class, StatisticsService.class, TestRedisContainerConfig.class})
+@Import({RedisConfig.class, CacheConfig.class, StatisticsService.class, WeeklyPostingSummaryService.class,
+        TestRedisContainerConfig.class})
 @DisplayName("[통합] 주간 통계 Redis 캐시")
 class StatisticsCacheIntegrationTest {
 
@@ -62,7 +63,7 @@ class StatisticsCacheIntegrationTest {
     }
 
     @Test
-    @DisplayName("[성공 케이스] - 같은 주를 두 번 조회하면 두 번째는 DB를 조회하지 않고 같은 값을 돌려준다")
+    @DisplayName("[성공 케이스] - 같은 주를 두 번 조회하면 두 번째는 포스팅 집계를 DB에서 다시 하지 않고 같은 값을 돌려준다")
     void secondCallIsServedFromCache() {
         // given
         WeeklyStatisticsResponse first = statisticsService.getWeeklyStatistics(WEEK_START);
@@ -74,7 +75,22 @@ class StatisticsCacheIntegrationTest {
         assertThat(second).isEqualTo(first)
                 .isEqualTo(new WeeklyStatisticsResponse(WEEK_START, 3L, 3L, 1L, 3.0));
         then(postingRepository).should(times(1)).findAllByWeekStartDate(WEEK_START);
-        then(memberRepository).should(times(1)).countByDeletedFalse();
+    }
+
+    @Test
+    @DisplayName("[성공 케이스] - 과거 주를 캐시한 뒤 회원이 늘면 재조회의 전체 회원 수는 늘고 포스팅 집계는 캐시에서 온다")
+    void totalMemberCountReflectsCurrentMembersAfterCaching() {
+        // given
+        given(memberRepository.countByDeletedFalse()).willReturn(1L, 2L);
+        WeeklyStatisticsResponse cached = statisticsService.getWeeklyStatistics(WEEK_START);
+
+        // when
+        WeeklyStatisticsResponse afterMemberAdded = statisticsService.getWeeklyStatistics(WEEK_START);
+
+        // then
+        assertThat(cached).isEqualTo(new WeeklyStatisticsResponse(WEEK_START, 3L, 1L, 1L, 3.0));
+        assertThat(afterMemberAdded).isEqualTo(new WeeklyStatisticsResponse(WEEK_START, 3L, 2L, 1L, 3.0));
+        then(postingRepository).should(times(1)).findAllByWeekStartDate(WEEK_START);
     }
 
     @Test
@@ -87,7 +103,7 @@ class StatisticsCacheIntegrationTest {
         Long ttlSeconds = redisTemplate.getExpire(CACHE_KEY, TimeUnit.SECONDS);
         assertThat(ttlSeconds).isBetween(FOURTEEN_DAYS.minusMinutes(1).toSeconds(), FOURTEEN_DAYS.toSeconds());
         assertThat(redisTemplate.opsForValue().get(CACHE_KEY))
-                .isEqualTo(new WeeklyStatisticsResponse(WEEK_START, 3L, 3L, 1L, 3.0));
+                .isEqualTo(new WeeklyPostingSummary(3L, 1L));
     }
 
     @Test

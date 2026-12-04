@@ -9,10 +9,10 @@ import com.jk.amazon2.posting.entity.Posting;
 import com.jk.amazon2.posting.exception.PostingException;
 import com.jk.amazon2.posting.repository.MonthlyPostingSummaryRepository;
 import com.jk.amazon2.posting.repository.PostingRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -39,8 +39,13 @@ class StatisticsServiceTest {
     @Mock
     private MonthlyPostingSummaryRepository monthlyPostingSummaryRepository;
 
-    @InjectMocks
     private StatisticsService statisticsService;
+
+    @BeforeEach
+    void setUp() {
+        statisticsService = new StatisticsService(postingRepository, memberRepository,
+                monthlyPostingSummaryRepository, new WeeklyPostingSummaryService(postingRepository));
+    }
 
     private MonthlyPostingSummaryRepository.MonthlyRankingRow createRankingRow(
             Long memberId, String nickname, int totalCount) {

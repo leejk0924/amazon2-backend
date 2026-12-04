@@ -32,7 +32,7 @@ public class BatchService {
     private final RateLimiter rateLimiter;
     private final BatchTaskProcessor batchTaskProcessor;
     private final BatchProperties batchProperties;
-    private final StatisticsService statisticsService;
+    private final WeeklyPostingSummaryService weeklyPostingSummaryService;
     private final AtomicBoolean running = new AtomicBoolean();
 
     // @Transactional 제거 - async 스레드와 트랜잭션 경계를 분리
@@ -115,8 +115,7 @@ public class BatchService {
     private void warmWeeklyStatistics(LocalDate startDate) {
         LocalDate weekStartDate = startDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         try {
-            statisticsService.evictWeeklyStatistics(weekStartDate);
-            statisticsService.getWeeklyStatistics(weekStartDate);
+            weeklyPostingSummaryService.refreshSummary(weekStartDate);
         } catch (RuntimeException e) {
             log.warn("[BATCH] Weekly statistics cache warming failed - weekStartDate={}", weekStartDate, e);
         }
