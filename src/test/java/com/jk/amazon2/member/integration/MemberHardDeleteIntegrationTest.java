@@ -1,5 +1,8 @@
 package com.jk.amazon2.member.integration;
 
+import com.jk.amazon2.common.exception.RestApiException;
+import com.jk.amazon2.member.exception.MemberErrorCode;
+import com.jk.amazon2.member.repository.MemberRepository;
 import com.jk.amazon2.member.service.MemberService;
 import com.jk.amazon2.testsupport.CategoryMother;
 import com.jk.amazon2.testsupport.IntegrationTestSupport;
@@ -24,10 +27,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=none")
 @Import(MemberHardDeleteIntegrationTest.FlywaySchemaConfig.class)
@@ -62,6 +69,8 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
     @Autowired
     private MemberService memberService;
     @Autowired
+    private MemberRepository memberRepository;
+    @Autowired
     private TransactionTemplate transactionTemplate;
 
     @BeforeEach
@@ -85,7 +94,9 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
 
         // then
         assertThat(response.statusCode()).isEqualTo(HttpStatus.NO_CONTENT.value());
-        assertThat(output).contains(PURGE_LOG_PREFIX + targetId);
+        assertThat(output.getAll().lines().filter(line -> line.contains(PURGE_LOG_PREFIX + targetId)))
+                .as("대상 회원 파기 완료 로그")
+                .hasSize(1);
         assertThat(countMember(targetId)).isZero();
         MEMBER_OWNED_TABLES.forEach(table ->
                 assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 삭제", table).isZero());
@@ -114,6 +125,33 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
                 assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 유지", table).isEqualTo(1));
     }
 
+    @DisplayName("[통합] 영구 삭제가 회원 행을 기다리는 동안 복구가 먼저 커밋되면 회원과 연관 데이터가 남고 MEMBER_NOT_DELETED로 거절된다 [concurrency]")
+    @Test
+    void hardDelete_afterConcurrentRestoreCommitted_keepsActiveMemberAndData(CapturedOutput output) {
+        // given
+        Long targetId = insertMemberWithOwnedData("hard_delete_target", true);
+
+        // when
+        CompletableFuture<Void> hardDelete = transactionTemplate.execute(status -> {
+            memberService.restore("hard_delete_target");
+            memberRepository.flush();
+            CompletableFuture<Void> pending = CompletableFuture.runAsync(() -> memberService.hardDelete("hard_delete_target"));
+            await().atMost(Duration.ofSeconds(10)).until(() -> countStatementsBlockedOnOtherConnections() > 0);
+            return pending;
+        });
+
+        // then
+        assertThat(hardDelete).failsWithin(Duration.ofSeconds(10))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isInstanceOf(RestApiException.class)
+                .withMessageContaining(MemberErrorCode.MEMBER_NOT_DELETED.getMessage());
+        assertThat(output).doesNotContain(PURGE_LOG_PREFIX + targetId);
+        assertThat(jdbcTemplate.queryForObject("SELECT deleted FROM member WHERE id = ?", Boolean.class, targetId)).isFalse();
+        MEMBER_OWNED_TABLES.forEach(table ->
+                assertThat(countOwnedRows(table, targetId)).as("%s 의 대상 회원 데이터 유지", table).isEqualTo(1));
+    }
+
     private Long insertMemberWithOwnedData(String nickname, boolean deleted) {
         Object[] params = deleted
                 ? MemberMother.deletedParams(nickname, CATEGORY_CODE)
@@ -131,6 +169,12 @@ class MemberHardDeleteIntegrationTest extends IntegrationTestSupport {
         jdbcTemplate.update("INSERT INTO monthly_posting_summary (member_id, summary_month, total_count) VALUES (?, ?, 7)",
                 memberId, weekStart);
         return memberId;
+    }
+
+    private Integer countStatementsBlockedOnOtherConnections() {
+        return jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND COMMAND = 'Query' AND TIME >= 1",
+                Integer.class);
     }
 
     private Integer countMember(Long memberId) {

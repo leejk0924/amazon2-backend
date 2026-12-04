@@ -362,7 +362,7 @@ class MemberServiceTest {
             Member member = Member.of(nickname, "test-name", "DEV");
             ReflectionTestUtils.setField(member, "id", memberId);
             member.softDelete();
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.of(member));
 
             // when
@@ -378,7 +378,7 @@ class MemberServiceTest {
         void hardDelete_fail_not_found() {
             // given
             String nickname = "non_existent";
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.empty());
 
             // when & then
@@ -393,7 +393,7 @@ class MemberServiceTest {
             // given
             String nickname = "test_member";
             Member member = Member.of(nickname, "test-name", "DEV");
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.of(member));
 
             // when & then

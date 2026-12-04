@@ -90,7 +90,7 @@ public class MemberService {
 
     @Transactional
     public void hardDelete(String nickname) {
-        Member member = memberRepository.findByNickname(nickname)
+        Member member = memberRepository.findByNicknameWithLock(nickname)
                 .orElseThrow(() -> new RestApiException(MemberErrorCode.MEMBER_NOT_FOUND));
         if (!member.isDeleted()) {
             throw new RestApiException(MemberErrorCode.MEMBER_NOT_DELETED);
