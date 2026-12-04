@@ -60,3 +60,49 @@ ADR 0008은 Redis를 선택 의존으로 들였다. Redis 서버가 없어도 �
 - Redis 장애 중에는 요청마다 조회와 저장 두 번 연결을 시도하고 WARN 로그 두 줄을 남긴다. 연결 거부는 바로 실패하지만, 패킷이 버려지는 장애에서는 Lettuce 연결 타임아웃만큼 응답이 늦어질 수 있다(측정하지 않은 추정).
 - `GETEX`는 Redis 6.2 이상 명령이다. 로컬 docker-compose와 테스트는 `redis:7.4`를 쓴다. 운영 Redis도 6.2 이상이어야 한다.
 - 테스트 프로필(`src/test/resources/application-test.properties`)은 Redis 주소를 `localhost:1`로 둔다. 개발용 `localhost:6379`에 로컬 Redis가 떠 있어도 테스트가 그 Redis에 캐시를 쓰지 않는다(PR #100 리뷰 2회차 F3). Redis 컨테이너를 쓰는 테스트는 `@ServiceConnection`이 이 주소를 덮어쓴다. 컨테이너 없이 도는 기존 테스트(예: 배치를 실제로 돌리는 `PostingBatchIntegrationTest`)는 연결이 거부되고 캐시 오류 처리기가 WARN 로그만 남겨 DB 값으로 진행한다.
+
+## 후속 (2026-12-04, #101)
+
+- Issue: #101
+- PR: #PR_NUMBER
+- Related: #67, PR #100 (리뷰 2회차 F1, 3회차 F1에서 넘어온 항목)
+- 상태: 채택
+
+### 맥락
+
+이슈 #101은 오류 재시도(`retryError`)와 데드레터 재시도(`retryDeadLetter`)가 `PostingService.savePosting`으로 포스팅을 고쳐도 그 주의 캐시가 그대로라고 보고했다. 위 "결과와 한계"에도 같은 문장이 있다. PR #100 리뷰 2회차 F1은 회원 영구 삭제가 포스팅을 지워도 캐시가 그대로라는 점을, 3회차 F1은 배치가 `FAILED`로 끝나도 그 전에 저장한 포스팅은 커밋되어 있다는 점을 지적했다.
+
+### 결정
+
+1. 오류 재시도와 데드레터 재시도 경로는 바꾸지 않는다. 두 경로는 포스팅을 저장하지 않는다. `retryError`는 오류 행의 재시도 횟수만 올리고, `retryDeadLetter`는 데드레터 행만 지운다. 응답 문구는 "재시도 요청이 큐에 추가됨"이지만 큐에 넣는 코드는 없다. `PostingService.savePosting`을 부르는 곳은 배치의 `BatchTaskProcessor` 한 곳이다(코드 검색으로 확인). 그래서 이슈가 보고한 경로에서는 캐시가 옛 값이 되지 않는다. 배치 밖에서 포스팅을 바꾸는 경로는 회원 영구 삭제뿐이다.
+2. 회원 영구 삭제. `PostingMemberDataPurgeAdapter`가 포스팅을 지우기 전에 그 회원 포스팅의 주 목록(`findDistinctWeekStartDatesByMemberId`)을 구한다. 트랜잭션이 커밋된 뒤(`TransactionSynchronization.afterCommit`) 각 주에 `WeeklyPostingSummaryService.refreshSummary`를 부른다. 한 주의 갱신이 실패하면 WARN 로그만 남기고 다음 주로 넘어간다. 영구 삭제 결과에는 영향이 없다.
+3. 배치. `warmWeeklyStatistics` 호출을 `runBatch`의 `finally`로 옮겼다. 실행 기록을 만든 뒤에는 `COMPLETED`든 `FAILED`든 수집 주를 다시 계산해 덮어쓴다. 위 결정 7의 "`FAILED`로 끝나면 워밍하지 않는다"는 이 결정으로 바뀐다. 갱신 실패는 전과 같이 WARN 로그만 남기고 배치 결과와 반환값에 영향을 주지 않는다.
+
+### 근거
+
+- 커밋 후 갱신. 삭제 트랜잭션 안에서 갱신하면 같은 트랜잭션이 지운 결과를 읽어 캐시에 쓴다. 그 트랜잭션이 롤백되면 DB에는 포스팅이 남고 캐시만 지워진 값을 갖는다.
+- 지우기 전에 주 목록을 구하는 이유. 지운 뒤에는 어느 주가 영향을 받았는지 알 수 없다.
+- 어댑터 안에서 처리. member 모듈은 `MemberDataPurgePort`만 알고 주간 통계 캐시를 모른다. 의존 방향(posting → category → member)이 그대로다.
+- `finally`에 둔 이유. 배치는 `COMPLETED`, 작업 예외, 상한 시간 초과, 호출 스레드 interrupt 네 가지로 끝난다. 실패 세 경로 모두 그 전에 커밋된 포스팅이 있을 수 있다. 각 경로에 호출을 넣으면 같은 줄이 네 곳에 생긴다.
+- `refreshSummary` 재사용. 위 근거의 `@CachePut` 이유와 같다. 삭제에 기대지 않고 DB에서 다시 계산한 값으로 덮어쓴다.
+
+### 기각한 대안
+
+- **`savePosting` 안에서 캐시 갱신.** 배치는 회원마다 하루씩 저장하므로 한 번 실행에 회원 수 × 7번 재집계한다.
+- **TTL 단축.** time-to-idle 때문에 조회가 이어지면 옛 값이 계속 남는다. 원인을 그대로 둔다.
+- **캐시 삭제만 하기.** 오류 처리기가 삭제 오류를 삼키면 옛 값이 남는다. 삭제 직후 시작한 조회가 옛 DB 값을 다시 쓰는 경합도 남는다.
+- **오류 재시도와 데드레터 재시도에서 `refreshSummary` 호출.** 메인 에이전트가 처음 정한 방향이다. 두 경로는 포스팅을 바꾸지 않으므로 다시 계산해도 같은 값이 나온다. 수정 전에 실패하는 테스트를 만들 수 없다.
+- **재시도 경로가 실제로 다시 수집하도록 구현.** 이슈 범위 밖의 새 기능이다.
+- **member 모듈에서 캐시 갱신.** 의존 방향을 거스른다.
+
+### 결과와 한계
+
+- 테스트. `MemberPurgeWeeklyStatisticsCacheIntegrationTest`(MySQL, Redis 컨테이너)는 캐시된 주에 포스팅이 있는 유일한 회원을 영구 삭제한 뒤 다시 조회하면 포스팅 합계와 활동 회원 수가 0인지 확인한다. `WeeklyStatisticsCacheWarmingIntegrationTest`의 새 테스트는 회원 둘 중 하나의 수집이 예외로 끝나 배치가 `FAILED`일 때, 미리 캐시된 0건 값 대신 DB에 반영된 값(5건, 활동 회원 1명)을 돌려주는지 확인한다. `PostingMemberDataPurgeAdapterTest`는 커밋 전에는 갱신하지 않고 커밋 후 주마다 갱신하는지, 한 주의 갱신이 실패해도 예외 없이 다음 주를 갱신하는지 확인한다. `BatchServiceTest`는 `FAILED`에서도 수집 주를 갱신하는지, 그 갱신이 실패해도 `FAILED`로 끝나고 예외가 없는지 확인한다.
+- 수정 전 실패. 테스트만 먼저 커밋한 상태에서 영구 삭제 통합 테스트, `FAILED` 배치 통합 테스트, `BatchServiceTest`의 `FAILED` 갱신 테스트가 실패했다.
+- 영구 삭제 통합 테스트는 갱신을 커밋 전에 해도 통과한다(같은 트랜잭션이 삭제 결과를 읽는다). 커밋 후라는 순서는 어댑터 단위 테스트가 지킨다.
+- 전체 `./gradlew clean test`가 통과했다(296개, 실패 0, 스킵 1. 스킵은 기존 `MemberIntegrationTest`의 것이다).
+- 커밋 후 갱신은 영구 삭제 요청 스레드에서 동기로 돈다. 회원 포스팅이 있던 주의 수만큼 집계 쿼리가 돌아 응답이 그만큼 늦어진다(측정하지 않음).
+- `afterCommit`에서 부른 `refreshSummary`는 이미 커밋된 트랜잭션의 자원에 참여한다. Spring 문서는 이 시점의 트랜잭션 작업에 `REQUIRES_NEW`를 권한다. 읽기 전용 조회라 통합 테스트에서 커밋된 값을 읽었다.
+- 호출 스레드 interrupt로 끝난 배치는 interrupt 상태를 되돌린 뒤 갱신한다. 이 상태에서 DB나 Redis 호출이 실패할 수 있다(추정, 확인하지 않음). 실패하면 WARN 로그만 남고 캐시는 옛 값을 가진다.
+- 상한 시간 초과 뒤 작업 스레드가 종료 유예(30초) 안에 멈추지 않으면 갱신 뒤에 저장이 더 커밋될 수 있다. 그 저장은 다음 갱신 전까지 캐시에 반영되지 않는다.
+- 여러 주에 걸친 수동 배치는 여전히 시작일이 속한 주만 다시 계산한다.
