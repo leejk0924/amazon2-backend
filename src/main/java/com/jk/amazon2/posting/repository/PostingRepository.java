@@ -75,6 +75,16 @@ public interface PostingRepository extends JpaRepository<Posting, Long> {
         @Param("monthEnd") LocalDate monthEnd
     );
 
+    @Query("""
+            SELECT COALESCE(SUM(
+                COALESCE(p.mon,0) + COALESCE(p.tue,0) + COALESCE(p.wed,0) + COALESCE(p.thu,0)
+                + COALESCE(p.fri,0) + COALESCE(p.sat,0) + COALESCE(p.sun,0)
+            ), 0)
+            FROM Posting p
+            WHERE p.weekStartDate = :weekStartDate
+            """)
+    long sumTotalByWeekStartDate(@Param("weekStartDate") LocalDate weekStartDate);
+
     @Modifying
     @Query("DELETE FROM Posting p WHERE p.memberId = :memberId")
     int deleteAllByMemberId(@Param("memberId") Long memberId);
