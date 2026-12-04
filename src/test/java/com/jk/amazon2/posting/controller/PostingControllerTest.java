@@ -117,4 +117,18 @@ class PostingControllerTest {
                 .isEqualTo("INVALID_INPUT");
         then(batchService).shouldHaveNoInteractions();
     }
+
+    @DisplayName("POST /batch - 종료일이 없으면 배치를 실행하지 않고 거절 [400 Bad Request]")
+    @Test
+    void executeBatch_rejectsMissingEndDate() {
+        // when & then
+        assertThat(mvc.post().uri("/batch")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"startDate\":\"2026-06-01\"}"))
+                .hasStatus(HttpStatus.BAD_REQUEST)
+                .bodyJson()
+                .extractingPath("$.code")
+                .isEqualTo("INVALID_INPUT");
+        then(batchService).shouldHaveNoInteractions();
+    }
 }
