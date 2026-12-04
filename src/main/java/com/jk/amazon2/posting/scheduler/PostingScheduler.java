@@ -1,5 +1,6 @@
 package com.jk.amazon2.posting.scheduler;
 
+import com.jk.amazon2.posting.config.CollectionZone;
 import com.jk.amazon2.posting.exception.BatchAlreadyRunningException;
 import com.jk.amazon2.posting.service.BatchService;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.DayOfWeek;
+import java.time.ZoneId;
 
 @Slf4j
 @Component
@@ -22,11 +24,11 @@ public class PostingScheduler {
     /**
      * 매주 월요일 자정(00:00)에 지난주 데이터 수집
      */
-    @Scheduled(cron = "0 0 0 ? * MON", zone = "Asia/Seoul")
+    @Scheduled(cron = "0 0 0 ? * MON", zone = CollectionZone.NAME)
     public void scheduleWeeklyBatch() {
         log.info("[SCHEDULER] Weekly batch execution started");
 
-        LocalDate today = LocalDate.now(clock);
+        LocalDate today = LocalDate.now(clock.withZone(ZoneId.of(CollectionZone.NAME)));
         LocalDate weekStartDate = getLastMonday(today);
         LocalDate weekEndDate = weekStartDate.plusDays(6);
 

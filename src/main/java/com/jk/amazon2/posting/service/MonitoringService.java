@@ -1,5 +1,6 @@
 package com.jk.amazon2.posting.service;
 
+import com.jk.amazon2.posting.config.CollectionZone;
 import com.jk.amazon2.posting.dto.BatchCollectionTimeResponse;
 import com.jk.amazon2.posting.dto.BatchStatusResponse;
 import com.jk.amazon2.posting.dto.CrawlStatusResponse;
@@ -34,7 +35,7 @@ import java.util.Optional;
 public class MonitoringService {
 
     private static final Duration CRAWL_STALE_THRESHOLD = Duration.ofDays(8);
-    private static final ZoneId COLLECTION_ZONE = ZoneId.of("Asia/Seoul");
+    private static final ZoneId COLLECTION_ZONE = ZoneId.of(CollectionZone.NAME);
 
     private final BatchExecutionRepository batchExecutionRepository;
     private final PostingErrorRepository errorRepository;
