@@ -65,11 +65,14 @@ public class BatchService {
             log.error("[BATCH] Batch failed", e.getCause());
         } catch (TimeoutException e) {
             cancelWorker(executor, cancelled);
-            awaitWorkerStop(executor);
+            boolean interrupted = awaitWorkerStop(executor);
             failExecution(execution);
             log.error("[BATCH] Batch exceeded max duration - maxDuration={}, total={}, success={}, retry={}, failed={}",
                     batchProperties.maxDuration(), execution.getTotalCount(), execution.getSuccessCount(),
                     execution.getRetryCount(), execution.getFailedCount());
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         } finally {
             cancelWorker(executor, cancelled);
         }
@@ -116,13 +119,18 @@ public class BatchService {
         executor.shutdownNow();
     }
 
-    private void awaitWorkerStop(ExecutorService executor) {
-        try {
-            if (!executor.awaitTermination(WORKER_STOP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
-                log.warn("[BATCH] Worker did not stop within {}", WORKER_STOP_TIMEOUT);
+    private boolean awaitWorkerStop(ExecutorService executor) {
+        long deadline = System.nanoTime() + WORKER_STOP_TIMEOUT.toNanos();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                if (!executor.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    log.warn("[BATCH] Worker did not stop within {}", WORKER_STOP_TIMEOUT);
+                }
+                return interrupted;
+            } catch (InterruptedException e) {
+                interrupted = true;
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
         }
     }
 

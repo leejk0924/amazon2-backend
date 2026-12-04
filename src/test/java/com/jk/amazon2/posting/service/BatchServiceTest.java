@@ -17,14 +17,16 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 class BatchServiceTest {
@@ -51,20 +53,24 @@ class BatchServiceTest {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        batchService = new BatchService(
-            batchExecutionRepository,
-            memberRepository,
-            scraper,
-            rateLimiter,
-            batchTaskProcessor,
-            new BatchProperties(SHORT_MAX_DURATION)
-        );
-        when(batchExecutionRepository.save(any(BatchExecution.class))).thenAnswer(invocation -> {
+        batchService = batchServiceWith(rateLimiter);
+        given(batchExecutionRepository.save(any(BatchExecution.class))).willAnswer(invocation -> {
             BatchExecution saved = invocation.getArgument(0);
             lastSaved.set(saved);
             return saved;
         });
-        when(memberRepository.findAll()).thenReturn(List.of(Member.of("test-user", "test-name", "TECH")));
+        given(memberRepository.findAll()).willReturn(List.of(Member.of("test-user", "test-name", "TECH")));
+    }
+
+    private BatchService batchServiceWith(RateLimiter limiter) {
+        return new BatchService(
+            batchExecutionRepository,
+            memberRepository,
+            scraper,
+            limiter,
+            batchTaskProcessor,
+            new BatchProperties(SHORT_MAX_DURATION)
+        );
     }
 
     @Test
@@ -92,14 +98,14 @@ class BatchServiceTest {
         // given
         AtomicReference<Thread> worker = new AtomicReference<>();
         AtomicInteger processedCount = new AtomicInteger();
-        doAnswer(invocation -> {
+        willAnswer(invocation -> {
             worker.set(Thread.currentThread());
             processedCount.incrementAndGet();
             BatchService.PostingTask task = invocation.getArgument(0);
             BlockingQueue<BatchService.PostingTask> queue = invocation.getArgument(1);
             queue.offer(task);
             return null;
-        }).when(batchTaskProcessor).processTask(any(), any(), any());
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
         LocalDate date = LocalDate.of(2026, 6, 9);
         long startedAt = System.nanoTime();
 
@@ -125,7 +131,7 @@ class BatchServiceTest {
         // given
         AtomicReference<Thread> worker = new AtomicReference<>();
         AtomicInteger processedCount = new AtomicInteger();
-        doAnswer(invocation -> {
+        willAnswer(invocation -> {
             worker.set(Thread.currentThread());
             processedCount.incrementAndGet();
             try {
@@ -136,7 +142,7 @@ class BatchServiceTest {
             BlockingQueue<BatchService.PostingTask> queue = invocation.getArgument(1);
             queue.offer(task);
             return null;
-        }).when(batchTaskProcessor).processTask(any(), any(), any());
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
         LocalDate date = LocalDate.of(2026, 6, 9);
 
         // when
@@ -157,29 +163,74 @@ class BatchServiceTest {
     void executeBatch_doesNotStartPolledTaskAfterMaxDuration() throws InterruptedException {
         // given
         AtomicInteger processedCount = new AtomicInteger();
-        doAnswer(invocation -> {
+        willAnswer(invocation -> {
             processedCount.incrementAndGet();
             return null;
-        }).when(batchTaskProcessor).processTask(any(), any(), any());
-        CountDownLatch limiterHeld = new CountDownLatch(1);
-        Thread limiterHolder = new Thread(() -> {
-            synchronized (rateLimiter) {
-                limiterHeld.countDown();
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
+        RateLimiter limiterReleasedOnlyByCancel = new RateLimiter(0) {
+            @Override
+            public void acquire() {
                 try {
-                    Thread.sleep(SHORT_MAX_DURATION.plusMillis(500).toMillis());
-                } catch (InterruptedException ignored) {
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                 }
             }
-        });
-        limiterHolder.start();
-        limiterHeld.await();
+        };
+        BatchService service = batchServiceWith(limiterReleasedOnlyByCancel);
         LocalDate date = LocalDate.of(2026, 6, 9);
 
         // when
-        batchService.executeBatch(date, date, "TEST");
+        service.executeBatch(date, date, "TEST");
 
         // then
         assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
         assertThat(processedCount.get()).isZero();
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("종료 유예 중 호출 스레드가 interrupt되어도 작업 스레드가 멈춘 뒤 FAILED를 저장하고 interrupt 상태를 되돌린다")
+    void executeBatch_waitsForWorkerStopWhenInterruptedDuringGrace() throws InterruptedException {
+        // given
+        CountDownLatch workerCancelled = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        willAnswer(invocation -> {
+            while (true) {
+                try {
+                    releaseWorker.await();
+                    return null;
+                } catch (InterruptedException e) {
+                    workerCancelled.countDown();
+                }
+            }
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
+        CountDownLatch failedSaved = new CountDownLatch(1);
+        given(batchExecutionRepository.save(any(BatchExecution.class))).willAnswer(invocation -> {
+            BatchExecution saved = invocation.getArgument(0);
+            lastSaved.set(saved);
+            if ("FAILED".equals(saved.getStatus())) {
+                failedSaved.countDown();
+            }
+            return saved;
+        });
+        AtomicBoolean interruptedAfterReturn = new AtomicBoolean();
+        LocalDate date = LocalDate.of(2026, 6, 9);
+        Thread caller = new Thread(() -> {
+            batchService.executeBatch(date, date, "TEST");
+            interruptedAfterReturn.set(Thread.currentThread().isInterrupted());
+        });
+        caller.start();
+        workerCancelled.await();
+
+        // when
+        caller.interrupt();
+
+        // then
+        assertThat(failedSaved.await(500, TimeUnit.MILLISECONDS)).isFalse();
+        releaseWorker.countDown();
+        caller.join();
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
+        assertThat(interruptedAfterReturn).isTrue();
     }
 }
