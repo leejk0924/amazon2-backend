@@ -5,6 +5,7 @@ import com.jk.amazon2.posting.dto.PostingRequest;
 import com.jk.amazon2.posting.dto.PostingResponse;
 import com.jk.amazon2.posting.service.BatchService;
 import com.jk.amazon2.posting.service.PostingService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
@@ -40,8 +41,9 @@ public class PostingController implements PostingApiSpec {
 
     @PostMapping("/batch")
     public ResponseEntity<Map<String, Object>> executeBatch(
-        @RequestBody BatchRequest request
+        @RequestBody @Valid BatchRequest request
     ) {
+        request.validatePeriod();
         Long batchId = batchService.executeBatch(
             request.startDate(),
             request.endDate(),

@@ -19,6 +19,7 @@ import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 
 @ExtendWith(MockitoExtension.class)
 class PostingControllerTest {
@@ -55,5 +56,65 @@ class PostingControllerTest {
                 .bodyJson()
                 .extractingPath("$.code")
                 .isEqualTo("BATCH_ALREADY_RUNNING");
+    }
+
+    @DisplayName("POST /batch - 시작일부터 종료일까지 31일이면 배치를 실행 [202 Accepted]")
+    @Test
+    void executeBatch_acceptsThirtyOneDayPeriod() {
+        // given
+        LocalDate startDate = LocalDate.of(2026, 6, 1);
+        LocalDate endDate = LocalDate.of(2026, 7, 1);
+        given(batchService.executeBatch(startDate, endDate, "MANUAL")).willReturn(1L);
+
+        // when & then
+        assertThat(mvc.post().uri("/batch")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"startDate\":\"2026-06-01\",\"endDate\":\"2026-07-01\"}"))
+                .hasStatus(HttpStatus.ACCEPTED)
+                .bodyJson()
+                .extractingPath("$.batchExecutionId")
+                .isEqualTo(1);
+    }
+
+    @DisplayName("POST /batch - 기간이 32일이면 배치를 실행하지 않고 거절 [400 Bad Request]")
+    @Test
+    void executeBatch_rejectsThirtyTwoDayPeriod() {
+        // when & then
+        assertThat(mvc.post().uri("/batch")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"startDate\":\"2026-06-01\",\"endDate\":\"2026-07-02\"}"))
+                .hasStatus(HttpStatus.BAD_REQUEST)
+                .bodyJson()
+                .extractingPath("$.code")
+                .isEqualTo("INVALID_BATCH_PERIOD");
+        then(batchService).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("POST /batch - 시작일이 종료일보다 늦으면 배치를 실행하지 않고 거절 [400 Bad Request]")
+    @Test
+    void executeBatch_rejectsStartDateAfterEndDate() {
+        // when & then
+        assertThat(mvc.post().uri("/batch")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"startDate\":\"2026-06-07\",\"endDate\":\"2026-06-01\"}"))
+                .hasStatus(HttpStatus.BAD_REQUEST)
+                .bodyJson()
+                .extractingPath("$.code")
+                .isEqualTo("INVALID_BATCH_PERIOD");
+        then(batchService).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("POST /batch - 시작일이 없으면 배치를 실행하지 않고 거절 [400 Bad Request]")
+    @Test
+    void executeBatch_rejectsMissingStartDate() {
+        // when & then
+        assertThat(mvc.post().uri("/batch")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"endDate\":\"2026-06-07\"}"))
+                .hasStatus(HttpStatus.BAD_REQUEST)
+                .bodyJson()
+                .extractingPath("$.code")
+                .isEqualTo("INVALID_INPUT");
+        then(batchService).shouldHaveNoInteractions();
     }
 }
