@@ -54,7 +54,7 @@ public class PostingController implements PostingApiSpec {
             .status(HttpStatus.ACCEPTED)
             .body(Map.of(
                 "batchExecutionId", batchId,
-                "status", "IN_PROGRESS",
+                "status", batchService.findExecutionStatus(batchId).orElseThrow(),
                 "message", "배치 작업 시작됨"
             ));
     }
