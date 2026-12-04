@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class BatchService {
 
-    private static final int QUEUE_CAPACITY = 1000;
     private static final Duration WORKER_STOP_TIMEOUT = Duration.ofSeconds(30);
 
     private final BatchExecutionRepository batchExecutionRepository;
@@ -52,7 +51,7 @@ public class BatchService {
         log.info("[BATCH] Posting batch started - type={}, period={}~{}",
                 batchType, startDate, endDate);
 
-        BlockingQueue<PostingTask> queue = new LinkedBlockingQueue<>(QUEUE_CAPACITY);
+        BlockingQueue<PostingTask> queue = new LinkedBlockingQueue<>();
         ExecutorService executor = Executors.newSingleThreadExecutor();
         AtomicBoolean cancelled = new AtomicBoolean();
 
