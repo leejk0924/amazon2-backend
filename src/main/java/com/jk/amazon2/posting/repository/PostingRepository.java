@@ -85,6 +85,9 @@ public interface PostingRepository extends JpaRepository<Posting, Long> {
             """)
     long sumTotalByWeekStartDate(@Param("weekStartDate") LocalDate weekStartDate);
 
+    @Query("SELECT DISTINCT p.weekStartDate FROM Posting p WHERE p.memberId = :memberId")
+    List<LocalDate> findDistinctWeekStartDatesByMemberId(@Param("memberId") Long memberId);
+
     @Modifying
     @Query("DELETE FROM Posting p WHERE p.memberId = :memberId")
     int deleteAllByMemberId(@Param("memberId") Long memberId);
