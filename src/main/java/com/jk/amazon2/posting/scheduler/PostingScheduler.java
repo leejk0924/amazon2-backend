@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.DayOfWeek;
 
@@ -16,6 +17,7 @@ import java.time.DayOfWeek;
 public class PostingScheduler {
 
     private final BatchService batchService;
+    private final Clock clock;
 
     /**
      * 매주 월요일 자정(00:00)에 지난주 데이터 수집
@@ -24,7 +26,7 @@ public class PostingScheduler {
     public void scheduleWeeklyBatch() {
         log.info("[SCHEDULER] Weekly batch execution started");
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
         LocalDate weekStartDate = getLastMonday(today);
         LocalDate weekEndDate = weekStartDate.plusDays(6);
 
