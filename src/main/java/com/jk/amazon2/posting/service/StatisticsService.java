@@ -11,6 +11,7 @@ import com.jk.amazon2.posting.repository.PostingRepository;
 import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.member.repository.MemberRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class StatisticsService {
+
+    private static final String WEEKLY_STATISTICS_CACHE = "statistics:weekly";
 
     private final PostingRepository postingRepository;
     private final MemberRepository memberRepository;
@@ -84,6 +87,7 @@ public class StatisticsService {
         return new StatisticsResponse(startDate, endDate, totalPostings, userStats);
     }
 
+    @Cacheable(cacheNames = WEEKLY_STATISTICS_CACHE, key = "#weekStartDate.toString()")
     @Transactional(readOnly = true)
     public WeeklyStatisticsResponse getWeeklyStatistics(LocalDate weekStartDate) {
         if (weekStartDate.getDayOfWeek() != DayOfWeek.MONDAY) {
