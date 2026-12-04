@@ -1,8 +1,6 @@
 package com.jk.amazon2.posting.scheduler;
 
-import com.jk.amazon2.posting.entity.BatchExecution;
 import com.jk.amazon2.posting.exception.BatchAlreadyRunningException;
-import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.posting.service.BatchService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -13,7 +11,6 @@ import org.mockito.MockitoAnnotations;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
-import java.time.LocalDate;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,15 +26,12 @@ class PostingSchedulerTest {
     @Mock
     private BatchService batchService;
 
-    @Mock
-    private BatchExecutionRepository batchExecutionRepository;
-
     private PostingScheduler postingScheduler;
 
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        postingScheduler = new PostingScheduler(batchService, batchExecutionRepository);
+        postingScheduler = new PostingScheduler(batchService);
         given(batchService.executeBatch(any(), any(), eq("SCHEDULED"))).willReturn(EXECUTION_ID);
     }
 
@@ -45,9 +39,7 @@ class PostingSchedulerTest {
     @DisplayName("정기 배치가 COMPLETED로 끝나면 성공 로그를 남긴다")
     void scheduleWeeklyBatch_logsSuccessWhenCompleted(CapturedOutput output) {
         // given
-        BatchExecution execution = new BatchExecution("SCHEDULED", LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 7));
-        execution.complete();
-        given(batchExecutionRepository.findById(EXECUTION_ID)).willReturn(Optional.of(execution));
+        given(batchService.findExecutionStatus(EXECUTION_ID)).willReturn(Optional.of("COMPLETED"));
 
         // when
         postingScheduler.scheduleWeeklyBatch();
@@ -60,9 +52,7 @@ class PostingSchedulerTest {
     @DisplayName("정기 배치가 FAILED로 끝나면 성공 로그 대신 실패 로그를 남긴다")
     void scheduleWeeklyBatch_logsFailureWhenFailed(CapturedOutput output) {
         // given
-        BatchExecution execution = new BatchExecution("SCHEDULED", LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 7));
-        execution.fail();
-        given(batchExecutionRepository.findById(EXECUTION_ID)).willReturn(Optional.of(execution));
+        given(batchService.findExecutionStatus(EXECUTION_ID)).willReturn(Optional.of("FAILED"));
 
         // when
         postingScheduler.scheduleWeeklyBatch();

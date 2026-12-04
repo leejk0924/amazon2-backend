@@ -86,6 +86,11 @@ public class BatchService {
         return execution.getId();
     }
 
+    public Optional<String> findExecutionStatus(Long executionId) {
+        return batchExecutionRepository.findById(executionId)
+                .map(BatchExecution::getStatus);
+    }
+
     @Transactional
     public BatchExecution createExecution(String batchType, LocalDate startDate, LocalDate endDate) {
         BatchExecution execution = new BatchExecution(batchType, startDate, endDate);

@@ -16,6 +16,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.LocalDate;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
@@ -65,6 +66,7 @@ class PostingControllerTest {
         LocalDate startDate = LocalDate.of(2026, 6, 1);
         LocalDate endDate = LocalDate.of(2026, 7, 1);
         given(batchService.executeBatch(startDate, endDate, "MANUAL")).willReturn(1L);
+        given(batchService.findExecutionStatus(1L)).willReturn(Optional.of("COMPLETED"));
 
         // when & then
         assertThat(mvc.post().uri("/batch")
