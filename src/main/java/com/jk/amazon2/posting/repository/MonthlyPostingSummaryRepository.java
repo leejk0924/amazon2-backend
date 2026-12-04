@@ -29,6 +29,10 @@ public interface MonthlyPostingSummaryRepository extends JpaRepository<MonthlyPo
             """, nativeQuery = true)
     List<MonthlyRankingRow> findTop10ByYearMonth(@Param("yearMonth") LocalDate yearMonth);
 
+    @Modifying
+    @Query("DELETE FROM MonthlyPostingSummary s WHERE s.memberId = :memberId")
+    int deleteAllByMemberId(@Param("memberId") Long memberId);
+
     interface MonthlyRankingRow {
         Long getMemberId();
         String getNickname();

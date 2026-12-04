@@ -6,6 +6,7 @@ import com.jk.amazon2.category.exception.CategoryErrorCode;
 import com.jk.amazon2.member.exception.MemberErrorCode;
 import com.jk.amazon2.common.exception.RestApiException;
 import com.jk.amazon2.common.port.CategoryValidationPort;
+import com.jk.amazon2.common.port.MemberDataPurgePort;
 import com.jk.amazon2.member.repository.MemberRepository;
 import com.jk.amazon2.member.dto.MemberCommand;
 import com.jk.amazon2.member.dto.MemberResult;
@@ -26,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
@@ -35,12 +37,14 @@ class MemberServiceTest {
     private MemberRepository memberRepository;
     @Mock
     private CategoryValidationPort categoryValidationPort;
+    @Mock
+    private MemberDataPurgePort memberDataPurgePort;
 
     private MemberService memberService;
 
     @BeforeEach
     void setUp() {
-        memberService = new MemberService(memberRepository, categoryValidationPort);
+        memberService = new MemberService(memberRepository, categoryValidationPort, memberDataPurgePort);
     }
 
     @Nested
@@ -342,7 +346,9 @@ class MemberServiceTest {
         void hardDelete_success() {
             // given
             String nickname = "test_member";
+            Long memberId = 1L;
             Member member = Member.of(nickname, "test-name", "DEV");
+            ReflectionTestUtils.setField(member, "id", memberId);
             member.softDelete();
             given(memberRepository.findByNickname(nickname))
                     .willReturn(Optional.of(member));
@@ -351,6 +357,7 @@ class MemberServiceTest {
             memberService.hardDelete(nickname);
 
             // then
+            then(memberDataPurgePort).should().purgeByMemberId(memberId);
             verify(memberRepository).delete(member);
         }
 
@@ -381,6 +388,7 @@ class MemberServiceTest {
             assertThatThrownBy(() -> memberService.hardDelete(nickname))
                     .isInstanceOf(RestApiException.class)
                     .hasMessageContaining(MemberErrorCode.MEMBER_NOT_DELETED.getMessage());
+            then(memberDataPurgePort).shouldHaveNoInteractions();
         }
     }
 }

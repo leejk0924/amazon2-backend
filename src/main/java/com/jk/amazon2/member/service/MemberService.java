@@ -5,20 +5,24 @@ import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.member.exception.MemberErrorCode;
 import com.jk.amazon2.common.exception.RestApiException;
 import com.jk.amazon2.common.port.CategoryValidationPort;
+import com.jk.amazon2.common.port.MemberDataPurgePort;
 import com.jk.amazon2.member.repository.MemberRepository;
 import com.jk.amazon2.member.dto.MemberCommand;
 import com.jk.amazon2.member.dto.MemberResult;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MemberService {
     private final MemberRepository memberRepository;
     private final CategoryValidationPort categoryValidationPort;
+    private final MemberDataPurgePort memberDataPurgePort;
 
     @Transactional
     public MemberResult.Detail create(MemberCommand.Create command) {
@@ -89,6 +93,9 @@ public class MemberService {
         if (!member.isDeleted()) {
             throw new RestApiException(MemberErrorCode.MEMBER_NOT_DELETED);
         }
+        memberDataPurgePort.purgeByMemberId(member.getId());
         memberRepository.delete(member);
+        memberRepository.flush();
+        log.info("[MEMBER] 회원 영구 삭제 완료 - memberId={}", member.getId());
     }
 }

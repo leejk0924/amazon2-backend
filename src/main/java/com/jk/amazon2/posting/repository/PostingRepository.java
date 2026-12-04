@@ -6,6 +6,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -73,4 +74,8 @@ public interface PostingRepository extends JpaRepository<Posting, Long> {
         @Param("monthStart") LocalDate monthStart,
         @Param("monthEnd") LocalDate monthEnd
     );
+
+    @Modifying
+    @Query("DELETE FROM Posting p WHERE p.memberId = :memberId")
+    int deleteAllByMemberId(@Param("memberId") Long memberId);
 }
