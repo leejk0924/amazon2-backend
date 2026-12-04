@@ -6,10 +6,12 @@ import com.jk.amazon2.category.exception.CategoryErrorCode;
 import com.jk.amazon2.member.exception.MemberErrorCode;
 import com.jk.amazon2.common.exception.RestApiException;
 import com.jk.amazon2.common.port.CategoryValidationPort;
+import com.jk.amazon2.common.port.MemberDataPurgePort;
 import com.jk.amazon2.member.repository.MemberRepository;
 import com.jk.amazon2.member.dto.MemberCommand;
 import com.jk.amazon2.member.dto.MemberResult;
 import org.assertj.core.api.SoftAssertions;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -19,6 +21,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Optional;
 
@@ -26,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
@@ -35,12 +39,14 @@ class MemberServiceTest {
     private MemberRepository memberRepository;
     @Mock
     private CategoryValidationPort categoryValidationPort;
+    @Mock
+    private MemberDataPurgePort memberDataPurgePort;
 
     private MemberService memberService;
 
     @BeforeEach
     void setUp() {
-        memberService = new MemberService(memberRepository, categoryValidationPort);
+        memberService = new MemberService(memberRepository, categoryValidationPort, memberDataPurgePort);
     }
 
     @Nested
@@ -337,20 +343,33 @@ class MemberServiceTest {
     @Nested
     @DisplayName("Member 영구 삭제 - 단위 테스트")
     class HardDeleteMember {
+        @BeforeEach
+        void initTransactionSynchronization() {
+            TransactionSynchronizationManager.initSynchronization();
+        }
+
+        @AfterEach
+        void clearTransactionSynchronization() {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
         @Test
         @DisplayName("회원 영구 삭제 성공 [success]")
         void hardDelete_success() {
             // given
             String nickname = "test_member";
+            Long memberId = 1L;
             Member member = Member.of(nickname, "test-name", "DEV");
+            ReflectionTestUtils.setField(member, "id", memberId);
             member.softDelete();
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.of(member));
 
             // when
             memberService.hardDelete(nickname);
 
             // then
+            then(memberDataPurgePort).should().purgeByMemberId(memberId);
             verify(memberRepository).delete(member);
         }
 
@@ -359,7 +378,7 @@ class MemberServiceTest {
         void hardDelete_fail_not_found() {
             // given
             String nickname = "non_existent";
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.empty());
 
             // when & then
@@ -374,13 +393,14 @@ class MemberServiceTest {
             // given
             String nickname = "test_member";
             Member member = Member.of(nickname, "test-name", "DEV");
-            given(memberRepository.findByNickname(nickname))
+            given(memberRepository.findByNicknameWithLock(nickname))
                     .willReturn(Optional.of(member));
 
             // when & then
             assertThatThrownBy(() -> memberService.hardDelete(nickname))
                     .isInstanceOf(RestApiException.class)
                     .hasMessageContaining(MemberErrorCode.MEMBER_NOT_DELETED.getMessage());
+            then(memberDataPurgePort).shouldHaveNoInteractions();
         }
     }
 }
