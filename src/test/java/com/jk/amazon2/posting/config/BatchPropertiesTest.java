@@ -26,10 +26,21 @@ class BatchPropertiesTest {
                 .isEqualTo(Duration.ofHours(2)));
     }
 
+    @Test
+    @DisplayName("batch.max-duration이 1밀리초면 그 값으로 시작한다")
+    void maxDuration_acceptsOneMilli() {
+        // given
+        ApplicationContextRunner runner = contextRunner.withPropertyValues("batch.max-duration=PT0.001S");
+
+        // when & then
+        runner.run(context -> assertThat(context.getBean(BatchProperties.class).maxDuration())
+                .isEqualTo(Duration.ofMillis(1)));
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"PT0S", "-PT1S", "PT10000000000000000S"})
-    @DisplayName("batch.max-duration이 양수가 아니거나 밀리초로 표현할 수 없으면 애플리케이션 시작에 실패한다")
-    void maxDuration_failsStartupWhenNotPositiveOrNotRepresentableInMillis(String maxDuration) {
+    @ValueSource(strings = {"PT0S", "-PT1S", "PT0.0005S", "PT10000000000000000S"})
+    @DisplayName("batch.max-duration이 1밀리초보다 작거나 밀리초로 표현할 수 없으면 애플리케이션 시작에 실패한다")
+    void maxDuration_failsStartupWhenBelowOneMilliOrNotRepresentableInMillis(String maxDuration) {
         // given
         ApplicationContextRunner runner = contextRunner.withPropertyValues("batch.max-duration=" + maxDuration);
 
