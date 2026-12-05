@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.data.redis.RedisConnectionFailureException;
 
 import java.time.Duration;
 import java.time.LocalDate;
@@ -256,6 +257,30 @@ class BatchServiceTest {
             }
         };
         BatchService service = batchServiceWith(limiterReleasedOnlyByCancel, SHORT_MAX_DURATION);
+        LocalDate date = LocalDate.of(2026, 6, 9);
+
+        // when
+        service.executeBatch(date, date, "TEST");
+
+        // then
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
+        assertThat(processedCount.get()).isZero();
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("속도 제한기가 예외를 던지면 작업을 처리하지 않고 배치가 FAILED로 끝난다")
+    void executeBatch_failsWithoutProcessingWhenRateLimiterThrows() {
+        // given
+        AtomicInteger processedCount = new AtomicInteger();
+        willAnswer(invocation -> {
+            processedCount.incrementAndGet();
+            return null;
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
+        RateLimiterPort unreachableLimiter = () -> {
+            throw new RedisConnectionFailureException("Redis 연결 실패");
+        };
+        BatchService service = batchServiceWith(unreachableLimiter, Duration.ofMinutes(1));
         LocalDate date = LocalDate.of(2026, 6, 9);
 
         // when
