@@ -29,7 +29,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 
 @Tag("integration")
@@ -105,7 +104,9 @@ class WeeklyStatisticsCacheWarmingIntegrationTest {
         // given
         memberRepository.save(Member.of("cache-user", "cache-name", "TECH"));
         memberRepository.save(Member.of("fail-user", "fail-name", "TECH"));
-        given(scraper.scrapePostingCount(eq("fail-user"), any())).willThrow(new IllegalStateException("수집 실패"));
+        given(scraper.scrapePostingCount(any(), any()))
+                .willReturn(new ScrapingResult.Success<>(5))
+                .willThrow(new IllegalStateException("수집 실패"));
         statisticsService.getWeeklyStatistics(WEEK_START);
         assertThat(redisTemplate.opsForValue().get(CACHE_KEY)).isEqualTo(new WeeklyPostingSummary(0L, 0L));
 
