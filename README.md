@@ -68,7 +68,7 @@ flowchart TD
     A["PostingScheduler\n매주 월요일 00:00 (Asia/Seoul cron)"] --> B["BatchService.executeBatch"]
     B --> C["회원 x 날짜별 PostingTask 큐 적재"]
     C --> D["BatchTaskProcessor"]
-    D --> E["RateLimiter.acquire\n요청 간격 제어"]
+    D --> E["RateLimiterPort.acquire\n요청 간격 제어 (in-memory 또는 redis)"]
     E --> F["NaverBlogScraper\n블로그 포스팅 수 크롤링 (Jsoup)"]
     F -->|성공| G["Posting upsert\n(요일별 count)"]
     G --> H["StatisticsUpdateEvent 발행"]

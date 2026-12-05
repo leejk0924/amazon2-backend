@@ -29,7 +29,7 @@ public class BatchService {
     private final BatchExecutionRepository batchExecutionRepository;
     private final MemberRepository memberRepository;
     private final NaverBlogScraper scraper;
-    private final RateLimiter rateLimiter;
+    private final RateLimiterPort rateLimiter;
     private final BatchTaskProcessor batchTaskProcessor;
     private final BatchProperties batchProperties;
     private final WeeklyPostingSummaryService weeklyPostingSummaryService;
