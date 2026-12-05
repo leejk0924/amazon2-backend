@@ -110,7 +110,7 @@ class RedisRateLimiterIntegrationTest {
             interruptedAfterReturn.set(Thread.currentThread().isInterrupted());
         });
         waiter.start();
-        while (waiter.getState() != Thread.State.TIMED_WAITING) {
+        while (!isSleepingInRateLimiter(waiter)) {
             Thread.sleep(10);
         }
 
@@ -120,7 +120,7 @@ class RedisRateLimiterIntegrationTest {
 
         // then
         assertThat(waiter.isAlive()).isFalse();
-        assertThat(thrown.get()).isNotNull();
+        assertThat(thrown.get()).hasCauseInstanceOf(InterruptedException.class);
         assertThat(interruptedAfterReturn).isTrue();
     }
 
@@ -149,6 +149,18 @@ class RedisRateLimiterIntegrationTest {
                 acquiredAt.add(System.nanoTime());
             }
         });
+    }
+
+    private static boolean isSleepingInRateLimiter(Thread thread) {
+        StackTraceElement[] frames = thread.getStackTrace();
+        for (int i = 1; i < frames.length; i++) {
+            if (frames[i].getClassName().equals(RedisRateLimiter.class.getName())
+                    && frames[i - 1].getClassName().equals(Thread.class.getName())
+                    && frames[i - 1].getMethodName().equals("sleep")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static long millisBetween(long startNanos, long endNanos) {

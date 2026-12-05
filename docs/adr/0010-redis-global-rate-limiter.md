@@ -45,18 +45,22 @@
 - **클라이언트 시각을 스크립트 인자로 넘긴다.** 인스턴스 시계 차이만큼 간격이 줄어든다.
 - **`@ConditionalOnProperty`를 구현 클래스에 붙이고 `@Component`로 등록한다.** 두 구현은 간격 값을 생성자로 받는다. 지금도 `BatchConfiguration`이 빈을 만든다. 조건을 빈 메서드에 붙여도 선택 결과는 같고, 구현 클래스는 `new`로 바로 테스트할 수 있다.
 - **Bucket4j, Redisson 같은 라이브러리.** 새 의존성이 늘어난다. 필요한 것은 스크립트 하나다.
+- **허가부터 실제 HTTP 전송까지 한 지점에서 조율한다.** 여러 인스턴스에서도 전송 간격을 2초로 지킬 수 있다. 대신 전송이 끝날 때까지 전역 잠금을 쥐거나 전송 시각을 다시 기록하는 구조로 바꿔야 해서 변경이 크다. 다중 인스턴스 배포 계획은 없다(ADR 0003).
 
 ## 결과와 한계
 
 - 테스트
   - `InMemoryRateLimiterTest`: 기존 두 테스트를 옮기고 AssertJ로 바꿨다. 대기 중 interrupt 테스트를 더했다.
-  - `RedisRateLimiterIntegrationTest`(Testcontainers `redis:7.4`): 연속 호출 사이 최소 간격, 두 인스턴스가 두 스레드에서 동시에 요청해도 모든 허용 사이에 간격이 있는지, 대기 중 interrupt 시 대기 해제, Redis에 닿지 못할 때 `DataAccessException`이 호출자에게 가는지 확인한다. 스크립트가 늘 허용하도록, 인스턴스마다 키를 다르게, 연결 예외를 삼키도록, interrupt 뒤 예외 없이 돌아오도록 각각 바꾸면 해당 테스트가 실패했다.
+  - `RedisRateLimiterIntegrationTest`(Testcontainers `redis:7.4`): 연속 호출 사이 최소 간격, 두 인스턴스가 두 스레드에서 동시에 요청해도 모든 허용 사이에 간격이 있는지, 제한기의 sleep에 들어간 것을 스택으로 확인한 뒤 interrupt하면 `InterruptedException`을 원인으로 한 예외와 함께 대기가 풀리는지, Redis에 닿지 못할 때 `DataAccessException`이 호출자에게 가는지 확인한다. 스크립트가 늘 허용하도록, 인스턴스마다 키를 다르게, 연결 예외를 삼키도록, interrupt 뒤 예외 없이 돌아오도록 각각 바꾸면 해당 테스트가 실패했다.
   - `BatchConfigurationTest`: 프로퍼티가 없을 때, `in-memory`, `redis`일 때 고르는 빈을 확인한다.
   - `BatchServiceTest`: 속도 제한기가 예외를 던지면 작업을 처리하지 않고 FAILED로 끝나는지 확인한다.
   - 전체 `./gradlew clean test`: 305개, 실패 0, 스킵 1(기존 `MemberIntegrationTest`).
   - 일회성 확인(커밋하지 않음): 전체 애플리케이션 컨텍스트에 `batch.rate-limiter.type=redis`를 주면 `BatchService`가 `RedisRateLimiter`를 받고, 두 번 연속 호출에 2,026ms가 걸렸다.
 - 운영에서 `redis`를 켜면 Redis 장애가 곧 배치 실패다. 첫 `acquire()`에서 예외가 나 배치가 FAILED로 끝난다.
 - Lettuce 기본 명령 타임아웃은 60초다(`spring.data.redis.timeout` 미설정, 추론). Redis가 연결을 거절하지 않고 응답만 멈추면 `acquire()` 한 번이 그만큼 걸릴 수 있다. 배치 최대 실행 시간(#91)이 상한이다.
+- 보장하는 것은 허가(`acquire()` 반환) 사이의 간격 2초다. 실제 HTTP 전송 간격은 보장 범위가 다르다.
+  - 단일 인스턴스(현재 배포, ADR 0003). 한 스레드가 허가와 전송을 차례로 하므로 허가 간격이 곧 전송 간격이다.
+  - 여러 인스턴스. 허가 뒤 HTTP 전송까지 걸리는 시간이 인스턴스마다 다르면 전송 간격이 2초보다 짧아질 수 있다. 예를 들어 A가 허가를 받고 전송 직전에 멈춘 사이 B가 2초 뒤 허가를 받아 전송하면, A의 전송이 B 바로 뒤에 나갈 수 있다(코드 경로에서 추론, 재현하지 않음).
 - 대기는 공정하지 않다. 여러 인스턴스가 함께 기다리면 먼저 깨어 스크립트를 실행한 쪽이 허용을 받는다. 진 쪽은 다시 기다린다. 간격은 지켜지지만 순서는 보장하지 않는다.
 - 배치 단일 실행 보호(#81)는 JVM 안에서만 동작한다. 인스턴스 두 곳에서 배치가 동시에 돌면 두 배치가 같은 간격을 나눠 쓴다. 네이버로 가는 속도는 그대로이고 각 배치가 두 배 오래 걸린다.
 - `batch.rate-limiter.type`에 두 값 말고 다른 값을 넣으면 `RateLimiterPort` 빈이 없어 기동이 실패한다(조건 정의에서 추론, 실행해 보지 않음).
