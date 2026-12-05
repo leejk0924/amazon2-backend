@@ -57,7 +57,7 @@ class BatchServiceTest {
 
     private final BatchTaskProcessor batchTaskProcessor = mock(BatchTaskProcessor.class, withSettings().stubOnly());
 
-    private final RateLimiter rateLimiter = new RateLimiter(0);
+    private final RateLimiterPort rateLimiter = new InMemoryRateLimiter(0);
 
     @Mock
     private WeeklyPostingSummaryService weeklyPostingSummaryService;
@@ -78,7 +78,7 @@ class BatchServiceTest {
         given(memberRepository.findAll()).willReturn(List.of(Member.of("test-user", "test-name", "TECH")));
     }
 
-    private BatchService batchServiceWith(RateLimiter limiter, Duration maxDuration) {
+    private BatchService batchServiceWith(RateLimiterPort limiter, Duration maxDuration) {
         return new BatchService(
             batchExecutionRepository,
             memberRepository,
@@ -245,7 +245,7 @@ class BatchServiceTest {
             processedCount.incrementAndGet();
             return null;
         }).given(batchTaskProcessor).processTask(any(), any(), any());
-        RateLimiter limiterReleasedOnlyByCancel = new RateLimiter(0) {
+        RateLimiterPort limiterReleasedOnlyByCancel = new RateLimiterPort() {
             @Override
             public void acquire() {
                 try {

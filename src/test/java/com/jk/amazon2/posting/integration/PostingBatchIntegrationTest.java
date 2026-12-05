@@ -7,7 +7,7 @@ import com.jk.amazon2.posting.repository.BatchExecutionRepository;
 import com.jk.amazon2.posting.repository.PostingRepository;
 import com.jk.amazon2.posting.service.BatchService;
 import com.jk.amazon2.posting.service.NaverBlogScraper;
-import com.jk.amazon2.posting.service.RateLimiter;
+import com.jk.amazon2.posting.service.RateLimiterPort;
 import com.jk.amazon2.posting.service.ScrapingResult;
 import com.jk.amazon2.testsupport.TestContainerConfig;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,7 +54,7 @@ class PostingBatchIntegrationTest {
     private NaverBlogScraper scraper;
 
     @MockitoBean
-    private RateLimiter rateLimiter;
+    private RateLimiterPort rateLimiter;
 
     @BeforeEach
     void setUp() {

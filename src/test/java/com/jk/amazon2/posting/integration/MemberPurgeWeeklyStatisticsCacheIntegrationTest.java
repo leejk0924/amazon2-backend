@@ -6,7 +6,7 @@ import com.jk.amazon2.member.service.MemberService;
 import com.jk.amazon2.posting.dto.WeeklyStatisticsResponse;
 import com.jk.amazon2.posting.service.NaverBlogScraper;
 import com.jk.amazon2.posting.service.PostingService;
-import com.jk.amazon2.posting.service.RateLimiter;
+import com.jk.amazon2.posting.service.RateLimiterPort;
 import com.jk.amazon2.posting.service.StatisticsService;
 import com.jk.amazon2.posting.service.WeeklyPostingSummary;
 import com.jk.amazon2.testsupport.TestContainerConfig;
@@ -59,7 +59,7 @@ class MemberPurgeWeeklyStatisticsCacheIntegrationTest {
     private NaverBlogScraper scraper;
 
     @MockitoBean
-    private RateLimiter rateLimiter;
+    private RateLimiterPort rateLimiter;
 
     @BeforeEach
     void setUp() {

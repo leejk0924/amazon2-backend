@@ -10,8 +10,8 @@ import org.springframework.context.annotation.Configuration;
 public class BatchConfiguration {
 
     @Bean
-    public RateLimiter rateLimiter() {
-        return new RateLimiter(2000); // 2초에 1개 요청
+    public RateLimiterPort rateLimiter() {
+        return new InMemoryRateLimiter(2000); // 2초에 1개 요청
     }
 
     @Bean

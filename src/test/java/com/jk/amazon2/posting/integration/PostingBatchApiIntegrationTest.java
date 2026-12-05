@@ -4,7 +4,7 @@ import com.jk.amazon2.member.entity.Member;
 import com.jk.amazon2.member.repository.MemberRepository;
 import com.jk.amazon2.posting.service.BatchService;
 import com.jk.amazon2.posting.service.BatchTaskProcessor;
-import com.jk.amazon2.posting.service.RateLimiter;
+import com.jk.amazon2.posting.service.RateLimiterPort;
 import com.jk.amazon2.testsupport.IntegrationTestSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -40,7 +40,7 @@ class PostingBatchApiIntegrationTest extends IntegrationTestSupport {
     private BatchTaskProcessor batchTaskProcessor;
 
     @MockitoBean
-    private RateLimiter rateLimiter;
+    private RateLimiterPort rateLimiter;
 
     private MockMvcTester mvc;
 
