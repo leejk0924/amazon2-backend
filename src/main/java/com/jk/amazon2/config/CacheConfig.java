@@ -26,7 +26,6 @@ public class CacheConfig implements CachingConfigurer {
                                           RedisSerializer<Object> redisValueSerializer) {
         RedisCacheConfiguration configuration = RedisCacheConfiguration.defaultCacheConfig()
                 .entryTtl(ENTRY_TTL)
-                .enableTimeToIdle()
                 .computePrefixWith(cacheName -> cacheName + ":")
                 .serializeValuesWith(SerializationPair.fromSerializer(redisValueSerializer));
         return RedisCacheManager.builder(RedisCacheWriter.create(connectionFactory, writer -> writer.immediateWrites()))
