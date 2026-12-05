@@ -138,23 +138,35 @@ class BatchServiceTest {
 
     @Test
     @Timeout(10)
-    @DisplayName("배치가 FAILED로 끝나면 주간 통계 캐시를 건드리지 않는다")
-    void executeBatch_doesNotWarmWhenFailed() {
+    @DisplayName("배치가 FAILED로 끝나도 시작일이 속한 주의 포스팅 집계 캐시를 다시 계산해 덮어쓴다")
+    void executeBatch_refreshesWeeklyStatisticsWhenFailed() {
         // given
-        willAnswer(invocation -> {
-            BatchService.PostingTask task = invocation.getArgument(0);
-            BlockingQueue<BatchService.PostingTask> queue = invocation.getArgument(1);
-            queue.offer(task);
-            return null;
-        }).given(batchTaskProcessor).processTask(any(), any(), any());
-        LocalDate date = LocalDate.of(2026, 6, 9);
+        requeueForever();
+        LocalDate tuesday = LocalDate.of(2026, 6, 9);
 
         // when
-        batchService.executeBatch(date, date, "TEST");
+        batchService.executeBatch(tuesday, tuesday, "TEST");
 
         // then
         assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
-        then(weeklyPostingSummaryService).shouldHaveNoInteractions();
+        then(weeklyPostingSummaryService).should().refreshSummary(WEEK_START);
+    }
+
+    @Test
+    @Timeout(10)
+    @DisplayName("FAILED로 끝난 배치에서 캐시 갱신이 실패해도 배치는 FAILED로 끝나고 예외를 던지지 않는다")
+    void executeBatch_failsWithoutThrowingWhenRefreshFailsAfterFailure() {
+        // given
+        requeueForever();
+        given(weeklyPostingSummaryService.refreshSummary(any())).willThrow(new IllegalStateException("캐시 갱신 실패"));
+        LocalDate date = LocalDate.of(2026, 6, 9);
+
+        // when
+        Throwable thrown = catchThrowable(() -> batchService.executeBatch(date, date, "TEST"));
+
+        // then
+        assertThat(thrown).isNull();
+        assertThat(lastSaved.get().getStatus()).isEqualTo("FAILED");
     }
 
     @Test
@@ -464,6 +476,15 @@ class BatchServiceTest {
         }
         assertThat(createdExecutions).hasSize(2);
         assertThat(lastSaved.get().getStatus()).isEqualTo("COMPLETED");
+    }
+
+    private void requeueForever() {
+        willAnswer(invocation -> {
+            BatchService.PostingTask task = invocation.getArgument(0);
+            BlockingQueue<BatchService.PostingTask> queue = invocation.getArgument(1);
+            queue.offer(task);
+            return null;
+        }).given(batchTaskProcessor).processTask(any(), any(), any());
     }
 
     private List<Member> membersOf(int count) {

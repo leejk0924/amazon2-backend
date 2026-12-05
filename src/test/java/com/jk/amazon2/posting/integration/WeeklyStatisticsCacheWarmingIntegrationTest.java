@@ -97,4 +97,25 @@ class WeeklyStatisticsCacheWarmingIntegrationTest {
         assertThat(statisticsService.getWeeklyStatistics(WEEK_START))
                 .isEqualTo(new WeeklyStatisticsResponse(WEEK_START, 5L, 1L, 1L, 5.0));
     }
+
+    @Test
+    @DisplayName("[실패 케이스] - 일부 포스팅을 저장한 뒤 배치가 FAILED로 끝나도 수집 주 캐시를 DB에 반영된 값으로 덮어쓴다")
+    void failedBatchOverwritesWeeklyCacheWithPartiallySavedValue() {
+        // given
+        memberRepository.save(Member.of("cache-user", "cache-name", "TECH"));
+        memberRepository.save(Member.of("fail-user", "fail-name", "TECH"));
+        given(scraper.scrapePostingCount(any(), any()))
+                .willReturn(new ScrapingResult.Success<>(5))
+                .willThrow(new IllegalStateException("수집 실패"));
+        statisticsService.getWeeklyStatistics(WEEK_START);
+        assertThat(redisTemplate.opsForValue().get(CACHE_KEY)).isEqualTo(new WeeklyPostingSummary(0L, 0L));
+
+        // when
+        Long executionId = batchService.executeBatch(LocalDate.of(2026, 6, 9), LocalDate.of(2026, 6, 9), "TEST");
+
+        // then
+        assertThat(batchService.findExecutionStatus(executionId)).contains("FAILED");
+        assertThat(statisticsService.getWeeklyStatistics(WEEK_START))
+                .isEqualTo(new WeeklyStatisticsResponse(WEEK_START, 5L, 2L, 1L, 5.0));
+    }
 }

@@ -65,7 +65,6 @@ public class BatchService {
             future.get(batchProperties.maxDuration().toMillis(), TimeUnit.MILLISECONDS);
 
             completeExecution(execution);
-            warmWeeklyStatistics(startDate);
 
             log.info("[BATCH] Posting batch completed - total={}, success={}, retry={}, failed={}",
                     execution.getTotalCount(), execution.getSuccessCount(),
@@ -84,6 +83,7 @@ public class BatchService {
                     execution.getRetryCount(), execution.getFailedCount());
         } finally {
             cancelWorker(executor, cancelled);
+            warmWeeklyStatistics(startDate);
         }
 
         return execution.getId();

@@ -107,8 +107,8 @@ class StatisticsCacheIntegrationTest {
     }
 
     @Test
-    @DisplayName("[성공 케이스] - 캐시에서 조회하면 남은 TTL이 다시 14일로 늘어난다")
-    void cacheHitResetsTtl() {
+    @DisplayName("[성공 케이스] - 캐시에서 조회해도 남은 TTL은 늘어나지 않는다")
+    void cacheHitDoesNotExtendTtl() {
         // given
         statisticsService.getWeeklyStatistics(WEEK_START);
         redisTemplate.expire(CACHE_KEY, Duration.ofMinutes(1));
@@ -118,7 +118,7 @@ class StatisticsCacheIntegrationTest {
 
         // then
         Long ttlSeconds = redisTemplate.getExpire(CACHE_KEY, TimeUnit.SECONDS);
-        assertThat(ttlSeconds).isGreaterThan(FOURTEEN_DAYS.minusMinutes(1).toSeconds());
+        assertThat(ttlSeconds).isBetween(1L, Duration.ofMinutes(1).toSeconds());
         then(postingRepository).should(times(1)).findAllByWeekStartDate(WEEK_START);
     }
 
