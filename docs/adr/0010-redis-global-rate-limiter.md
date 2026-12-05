@@ -1,7 +1,7 @@
 # 0010. Redis 전역 Rate Limiter를 선택 구현으로 추가한다
 
 - Issue: #68
-- PR: 미정
+- PR: #104
 - Related: #66, PR #99 (Redis 인프라, ADR 0008), #80 (배치 취소와 interrupt), #91 (최대 실행 시간 경계)
 - 상태: 채택
 
