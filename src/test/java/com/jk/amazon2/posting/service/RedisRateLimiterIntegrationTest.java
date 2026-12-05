@@ -110,18 +110,25 @@ class RedisRateLimiterIntegrationTest {
             interruptedAfterReturn.set(Thread.currentThread().isInterrupted());
         });
         waiter.start();
-        while (!isSleepingInRateLimiter(waiter)) {
-            Thread.sleep(10);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (!isSleepingInRateLimiter(waiter) && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertThat(isSleepingInRateLimiter(waiter)).as("워커가 제한기 sleep에 들어갔다").isTrue();
+
+            // when
+            waiter.interrupt();
+            waiter.join(1000);
+
+            // then
+            assertThat(waiter.isAlive()).isFalse();
+            assertThat(thrown.get()).hasCauseInstanceOf(InterruptedException.class);
+            assertThat(interruptedAfterReturn).isTrue();
+        } finally {
+            waiter.interrupt();
+            waiter.join(1000);
         }
-
-        // when
-        waiter.interrupt();
-        waiter.join(1000);
-
-        // then
-        assertThat(waiter.isAlive()).isFalse();
-        assertThat(thrown.get()).hasCauseInstanceOf(InterruptedException.class);
-        assertThat(interruptedAfterReturn).isTrue();
     }
 
     @Test
